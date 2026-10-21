@@ -46,7 +46,7 @@
   #app .heat-panel table.heat{table-layout:fixed;width:100%;min-width:0;border-spacing:2px;font-size:12px}
   #app .heat-panel table.heat thead th{padding:0 1px 3px;font-size:10.5px;vertical-align:bottom}
   #app .heat-panel .bandh{min-width:0;gap:1px}#app .heat-panel .bandh .bar,#app .heat-panel .bandh .bw{display:none}
-  #app .heat-panel .bandh .bl{font-size:10.5px;line-height:1.15;white-space:normal;word-break:break-all}
+  #app .heat-panel .bandh .bl{font-size:10px;line-height:1.15;white-space:normal;word-break:normal}
   #app .heat-panel .bandh .cls{font-size:9px;padding:0 3px}
   #app .heat-panel table.heat th.rowh{width:46px;min-width:0;padding:0 2px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #app .heat-panel table.heat thead th.rowh{width:46px}
@@ -61,6 +61,7 @@
   #app .heat-panel tr.mzone th span{margin-left:8px;font-weight:400;color:var(--ink3);font-size:11px}
   #app .heat-panel #expandBtn{display:none}
   #app .heat-panel table.heat thead th,#app table.quote thead th{position:sticky;top:calc(env(safe-area-inset-top,0px) + 108px);z-index:5;background:var(--panel)}
+  #app table.quote thead th{top:calc(env(safe-area-inset-top,0px) + 40px)}
   #app .heat-panel .panel-head>span[style]{flex-basis:100%;margin-left:0!important;flex-wrap:nowrap!important;overflow-x:auto;padding-bottom:2px}
   #app .heat-panel .panel-head>span[style]>*{flex:none}
   .legend{font-size:11px;gap:8px}
@@ -105,7 +106,7 @@
 .bprov[open] summary{margin-bottom:8px}
 .bprov-g{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}.bprov-g>.linkbtn{min-width:44px;font-weight:600}
 table.bandt input.badj{width:72px;border:1px solid var(--line);border-radius:6px;padding:4px 6px;text-align:right;background:var(--panel)}
-@media screen and (max-width:640px){table.bandt th:nth-child(3),table.bandt td:nth-child(3){display:none}table.bandt{font-size:12px}table.bandt input.badj{width:56px;font-size:15px}.band-ctl .seg button{flex:1 1 30%}}
+@media screen and (max-width:640px){table.bandt{font-size:12px}table.bandt input.badj{width:56px;font-size:15px}.band-ctl .seg button{flex:1 1 30%}}
 
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .sheet,.sheet.land{max-width:none;flex:none}.sheets{width:max-content;min-width:0;margin-inline:auto}
@@ -118,10 +119,10 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
  #app input:not([type=checkbox]),#app select,.drawer input:not([type=checkbox]){font-size:16px}
  #app .qbar input:not([type=checkbox]){width:100%!important}#app .qactions{display:flex;flex-wrap:wrap}
  #app .qactions .btn{flex:1}.quote-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
- #app .quote th input[type=checkbox]{width:14px;height:14px;margin:0;vertical-align:middle}
- #app table.quote tbody tr:not(.qzone) th>label{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:40px}
+ #app .quote th input[type=checkbox]{width:14px;height:14px;min-height:14px;min-width:14px;padding:0;flex:none;margin:0;vertical-align:middle}
+ #app table.quote tbody tr:not(.qzone) th>label{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:3px;min-height:40px}
  #app table.quote th>label{display:block;min-height:40px}
- #app .quote td{height:40px}#app .quote td input{font-size:15px!important;min-height:40px}
+ #app table.quote td{height:44px;padding:2px 1px;box-sizing:border-box}#app .quote td input{font-size:15px!important;height:40px;min-height:40px;box-sizing:border-box}
  #app .quote .qzone th .hint{display:none}#app .quote .qzone th{white-space:normal}
  #app .bulkbar{flex-wrap:wrap;min-width:0}.bulkbar input{width:70px}
  #app .quote-results>.panel>.tw{overflow:visible}
@@ -135,10 +136,10 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
  #app .heat-panel.many-bands thead .rowh{z-index:8}
  #app .band-ctl .seg{flex-wrap:wrap;display:flex}
  #app .bprov summary{flex-wrap:wrap}#app .bprov .pchip{min-height:40px;display:flex;align-items:center;gap:4px}
- #app .bandt{min-width:720px}#app .bandt td{font-size:13px}
- #app .bandt th:first-child,#app .bandt td:first-child{position:sticky;left:0;background:var(--panel);z-index:1}
+ #app .bandt{min-width:0}#app .bandt td{font-size:13px}
+
  #app .bandt input.badj{font-size:16px!important;min-height:40px;width:76px}
- #app .band-panel .tw{overflow-x:auto}
+ #app .band-panel .tw{overflow:visible}
  #app .combo-list{left:0;right:0;width:100%;max-width:100%;max-height:240px}
  #app .btn,#app .seg button,.sheet-head .btn,#app .zchip{min-height:40px}
  #app .tw:not(.heat-panel .tw){max-width:100%}
@@ -161,7 +162,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 }
 @media print{.sheets{zoom:1!important;width:auto;margin:0}.sheet{max-width:none!important}}
 @media screen and (max-width:640px){
- #app .heat-panel .bandh .cls{white-space:normal;line-height:1.2;max-width:100%;padding:1px 0;overflow-wrap:anywhere}
+ #app .heat-panel .bandh .cls{white-space:normal;line-height:1.2;max-width:100%;padding:1px 0;overflow-wrap:normal}
+ #app .heat-panel .bandh .cls>span{display:block;white-space:nowrap}
+ #app .heat-panel .bandh .bc-share{font-size:8.5px}
  #app table.quote thead th label{white-space:normal;text-align:center}
  #app table.quote thead th label>.num{display:block;white-space:normal;overflow-wrap:anywhere;font-size:10.5px;line-height:1.2}
  #app table.quote thead th input[type=checkbox]{display:block;margin:0 auto 3px}
@@ -171,4 +174,21 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 
 @media(max-width:640px){
  #app .heat-panel:not(.many-bands) table.heat td.c .a.long-value{font-size:12px;letter-spacing:-1px}
+}
+
+/* v3.5 mobile review: every weight band exposes its editable scenario in two rows. */
+@media screen and (max-width:640px){
+ #app table.bandt-mobile{table-layout:fixed;width:100%;border-collapse:collapse;font-size:13px}
+ #app .bandt-mobile caption{caption-side:top;text-align:left;color:var(--ink3);font-size:11px;padding-bottom:6px}
+ #app .bandt-mobile th,#app .bandt-mobile td{width:33.333%;padding:6px 4px;vertical-align:top;text-align:left;white-space:normal;overflow-wrap:anywhere}
+ #app .bandt-mobile .bmeasure-source th,#app .bandt-mobile .bmeasure-source td{border-top:1px solid var(--line);padding-top:12px}
+ #app .bandt-mobile .bmeasure-outcome td{padding-bottom:12px}
+ #app .bandt-mobile .bm-label{display:block;color:var(--ink3);font-size:11px;line-height:1.4;margin-bottom:4px}
+ #app .bandt-mobile b{font-size:13px;font-weight:600;line-height:1.4}
+ #app .bandt-mobile .cls{display:block;width:max-content;max-width:100%;margin-top:4px;font-size:10px}
+ #app .bandt-mobile .bm-simulation{display:block;font-size:11px;color:var(--ink3);margin-top:4px}
+ #app .bandt-mobile input.badj{width:100%;max-width:90px;box-sizing:border-box;min-width:0;font-size:16px!important;min-height:40px;text-align:left;padding:6px}
+ #app .bandt-mobile .bmeasure-total{background:var(--line2)}
+ #app .bandt-mobile .bmeasure-total .bmeasure-source>*{border-top:2px solid var(--line)}
+ #app .bm-fee{font-size:12px;text-align:right;overflow-wrap:anywhere;padding-top:8px}
 }
