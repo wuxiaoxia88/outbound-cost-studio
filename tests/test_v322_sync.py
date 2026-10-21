@@ -53,15 +53,15 @@ class ExportAssociation(unittest.TestCase):
                 self.target(id='invalid-time',createTime='invalid'),self.target(id='bool-count',total=True)]
         for seconds in (-5,0,120):
             self.client.call.return_value=self.rows(*others,self.target(createTime=(self.base+dt.timedelta(seconds=seconds)).isoformat(),total='100'))
-            self.assertEqual(sync.matching_export(self.client,self.record)['id'],'own-task')
+            self.assertEqual(sync.matching_export(self.client,self.record)[0]['id'],'own-task')
         # 同一时刻的 UTC 表达也必须按北京时间正确比较。
         self.client.call.return_value=self.rows(self.target(createTime=self.base.astimezone(dt.timezone.utc).isoformat()))
-        self.assertEqual(sync.matching_export(self.client,self.record)['id'],'own-task')
+        self.assertEqual(sync.matching_export(self.client,self.record)[0]['id'],'own-task')
 
     def test_unique_match_and_ambiguity_across_pages(self):
         self.seed();first=self.rows(self.target(id='other',total=2),total=2)
         self.client.call.side_effect=[first,self.rows(self.target(),total=2)]
-        self.assertEqual(sync.matching_export(self.client,self.record)['id'],'own-task')
+        self.assertEqual(sync.matching_export(self.client,self.record)[0]['id'],'own-task')
         calls=self.client.call.call_args_list
         self.assertEqual([c.args[1]['pageDTO']['pageNum'] for c in calls],[1,2])
         self.assertEqual(calls[0].args[1]['fetchTaskDTO'],calls[1].args[1]['fetchTaskDTO'])
@@ -85,14 +85,14 @@ class ExportAssociation(unittest.TestCase):
     def test_zero_candidates_waits_five_minutes_and_never_downloads(self):
         self.seed();self.client.call.return_value=self.rows(self.target(total=101))
         with patch.object(sync,'download_task_file') as download:
-            with self.assertRaisesRegex(sync.UncertainExport,'5分钟内未找到'):self.export()
+            with self.assertRaisesRegex(sync.UncertainExport,'未找到候选任务'):self.export()
             download.assert_not_called()
         self.assertEqual(self.client.call.call_count,61);self.assertEqual(self.sleep.call_args_list,[call(5)]*60)
         self.assertTrue(all('fetchTaskApi' in c.args[0] for c in self.client.call.call_args_list))
         # 接续不重新获得5分钟预算，也不再次创建。
         self.client.call.reset_mock();self.sleep.reset_mock()
         with patch.object(sync,'now',return_value=(self.base+dt.timedelta(minutes=6)).isoformat()):
-            with self.assertRaisesRegex(sync.UncertainExport,'5分钟内未找到'):self.export()
+            with self.assertRaisesRegex(sync.UncertainExport,'未找到候选任务'):self.export()
         self.assertEqual(self.client.call.call_count,1);self.sleep.assert_not_called()
 
     def test_ambiguous_failed_changed_id_and_unknown_status_do_not_download(self):
