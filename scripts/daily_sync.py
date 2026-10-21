@@ -215,12 +215,12 @@ def association_hint(record):
 
 
 def matching_export(client, record):
-    """完整分页按默认名称、固定创建时间窗和精确行数选唯一任务。"""
+    """返回唯一完整匹配及行数未出的候选；候选不能用于认领或下载。"""
     started=dt.datetime.fromisoformat(record['createStarted'])
     lower=started-dt.timedelta(seconds=5);upper=started+dt.timedelta(seconds=120)
     query={'startCreateTime':lower.strftime('%Y-%m-%d %H:%M:%S'),
            'endCreateTime':(upper+dt.timedelta(seconds=1)).strftime('%Y-%m-%d %H:%M:%S')}
-    matches=[];seen=set();expected_total=None;read=0
+    matches=[];pending=[];seen=set();expected_total=None;read=0
     for page in range(1,101):
         result=client.call('/api/data/outbound-bill-export/fetchTaskApi',{
             'pageDTO':{'pageNum':page,'pageSize':100,'sortField':'createTime','sortType':'DESC','needTotalCount':True},
@@ -237,13 +237,19 @@ def matching_export(client, record):
                 seen.add(task_id)
                 name=task.get('taskName')
                 if not isinstance(name,str) or not name.startswith(EXPORT_PREFIX):continue
-                # total=null 表示尚未给出行数；不据 processedCount 或其他近似值匹配。
                 try:
                     created=dt.datetime.fromisoformat(task['createTime'])
                     if created.tzinfo is None:created=created.replace(tzinfo=SHANGHAI)
-                    n=count_value(task.get('total'))
-                except (KeyError,TypeError,ValueError,SyncError):continue
-                if lower<=created<=upper and n==record['expectedBillCount']:
+                except (KeyError,TypeError,ValueError):continue
+                if not lower<=created<=upper:continue
+                # 未出行数只延长等待，不据 processedCount 或其他近似值关联。
+                raw_total=task.get('total')
+                if raw_total is None or (isinstance(raw_total,str) and not raw_total.strip()):
+                    pending.append({**task,'id':task_id})
+                    continue
+                try:n=count_value(raw_total)
+                except SyncError:continue
+                if n==record['expectedBillCount']:
                     matches.append({**task,'id':task_id})
             read+=len(rows)
             if read>total or (not rows and read<total):raise ValueError
@@ -251,7 +257,7 @@ def matching_export(client, record):
             raise UncertainExport('导出任务列表不完整或已变化，未关联；'+association_hint(record)) from None
         if len(matches)>1:
             raise UncertainExport('多条任务满足创建时刻和行数，未下载；'+association_hint(record))
-        if read==total:return matches[0] if matches else None
+        if read==total:return (matches[0] if matches else None),pending
     raise UncertainExport('导出任务分页超过安全上限，未关联；'+association_hint(record))
 
 
@@ -272,11 +278,16 @@ def export_file(client, day, record, save, run_id, sleep=None, download_root=Non
         raise UncertainExport('旧任务缺少创建前票数或关联口径，请人工核对后接续或指定 --restart-export 日期')
     started=dt.datetime.fromisoformat(record['createStarted'])
     for poll in range(181):
-        task=matching_export(client,record)
+        task,pending=matching_export(client,record)
         elapsed=(dt.datetime.fromisoformat(now())-started).total_seconds()
         if task is None:
-            if elapsed>=300 or poll>=60:
-                raise UncertainExport('5分钟内未找到满足创建时刻和行数的任务，未下载；'+association_hint(record))
+            if any(t.get('status') in (4,'FAIL') for t in pending):
+                raise UncertainExport('候选导出任务失败（total 未出），未关联、未重建；'+association_hint(record))
+            if pending:
+                if elapsed>=900 or poll>=180:
+                    raise UncertainExport('候选任务仍在导出（total 未出），15分钟等待超时，未下载、未重建；'+association_hint(record))
+            elif elapsed>=300 or poll>=60:
+                raise UncertainExport('等待超时：未找到候选任务（默认名称、创建时间窗及行数要求），未下载；'+association_hint(record))
         else:
             if record.get('taskId') and record['taskId']!=task['id']:
                 raise UncertainExport('候选任务标识已变化，未下载；'+association_hint(record))
