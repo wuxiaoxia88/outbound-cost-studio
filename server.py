@@ -104,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             file = BASE/'web'/name
             if file.parent != BASE/'web' or not file.is_file():
                 return self.reply({'error':'未找到'},404)
-            typ={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'}.get(file.suffix,'application/octet-stream')
+            typ={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png'}.get(file.suffix,'application/octet-stream')
             stat=file.stat();key=(str(file),stat.st_mtime_ns,stat.st_size)
             with self.server.asset_lock:
                 if key not in self.server.assets:

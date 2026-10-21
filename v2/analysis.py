@@ -609,6 +609,8 @@ def analysis(wh,req):
             ph=simulation.heat(heat(cb,ctx['net'],result['bands'],result['overview']['n'],True,all_view),cb,result['simulation']['items'],result['simulation']['constants'],(result['aftersales']['per'] or 0) if result['simulation']['items']['addon']['on'] else 0)
             for row in result['heat']['rows']:
                 row['provinces']=[p for p in ph['rows'] if regions.zone_of(p['flow'],cfg)==row['flow']]
+        from . import band_measure
+        band_measure.attach(cur,ctx,result,req)
         result['heat']['allRows']=result['heat']['rows']
         result['heat']['topRest']=heat_remainder(result['heat']['allRows'][12:],result['bands'],result['overview']['n']) if level!='zone' else None
         if level!='zone' and not req.get('showAll'):
@@ -625,6 +627,9 @@ def analysis(wh,req):
 def cell(wh,req):
     with wh.snapshot() as (cur,version):
         ctx=context(wh,req,cur,version);names,all_view=selection(req,ctx);level=level_of(req)
+        from . import band_measure
+        if all_view and band_measure.specification(req.get('bands'))['mode']!='smart':
+            return band_measure.cell(cur,wh,ctx,req,version)
         if level=='zone':raise ValueError('请展开区域后选择省份明细')
         band=req.get('band') or {};lo=rules.finite(band.get('lo',0),'重量下限')
         hi=rules.finite(band['hi'],'重量上限') if band.get('hi') is not None else None

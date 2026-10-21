@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import gzip
 import json
 import threading
-from . import analysis, simulation, reports, imports
+from . import analysis, simulation, reports, imports, band_measure
 
 
 try: SHANGHAI=ZoneInfo('Asia/Shanghai')
@@ -78,6 +78,8 @@ class Responses:
                 s=analysis.settings(self.wh,req,c);sm=simulation.state(self.wh,req,c)
             normalized={**s, 'simulation':sm, 'customers':req.get('customers','all'), 'level':analysis.level_of(req),
                         'expand':bool(req.get('expand')), 'showAll':bool(req.get('showAll')), 'compareBand':req.get('compareBand'), 'comparePrevious':bool(req.get('comparePrevious'))}
+            if req.get('customers','all') in ('all',[]) :
+                normalized.update(bands=band_measure.specification(req.get('bands')),provinces=band_measure.provinces(req.get('provinces')))
         else: normalized=req
         key=(rev,kind,json.dumps(normalized,ensure_ascii=False,sort_keys=True,separators=(',',':')))
         with self.lock:

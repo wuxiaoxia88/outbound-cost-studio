@@ -200,6 +200,8 @@ class Warehouse:
     def validate_config(self, cfg):
         out = dict(rules.DEFAULT_CONFIG)
         out.update(cfg or {})
+        from .band_measure import schemes
+        out['bandSchemes'] = schemes(out.get('bandSchemes'))
         out['bands'] = rules.bands(out['bands'])
         out['bandPresets'] = [{'name': str(p['name']).strip(), 'bands': rules.bands(p['bands'])} for p in out.get('bandPresets') or [] if str(p.get('name', '')).strip()]
         out['subsidyPolicies'] = rules.policies(out['subsidyPolicies'])
