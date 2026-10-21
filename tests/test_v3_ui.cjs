@@ -1,6 +1,19 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const V=require('../web/v34-core.js');
+test('回算提示只在日期范围重叠最近四个业务日时显示',()=>{
+  for(const [start,end,now,expected] of [
+    ['2026-10-17','2026-10-17','2026-10-21',true],
+    ['2026-10-20','2026-10-20','2026-10-21',true],
+    ['2026-10-16','2026-10-16','2026-10-21',false],
+    ['2026-10-21','2026-10-21','2026-10-21',false],
+    ['2026-09-01','2026-09-30','2026-10-21',false],
+    ['2026-10-01','2026-10-31','2026-10-21',true],
+    ['2025-12-30','2026-01-01','2026-01-02',true],
+    ['2026-10-18','2026-10-20','2026-10-25',false],
+    ['2026-10-21','2026-10-24','2026-10-25',true]
+  ])assert.equal(V.recalculationPending(start,end,now),expected,[start,end,now].join('/'));
+});
 test('calendar presets handle leap month and year boundaries',()=>{
   assert.deepEqual(V.dateRange('previous','2024-03-31'),{start:'2024-02-01',end:'2024-02-29'});
   assert.deepEqual(V.dateRange('previous','2026-01-10'),{start:'2025-12-01',end:'2025-12-31'});

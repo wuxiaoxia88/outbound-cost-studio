@@ -1,15 +1,14 @@
 """DuckDB warehouse: import, de-duplication, versions and pending review. Analytics live in analytics.py."""
-import csv, datetime as dt, hashlib, json, shutil, tempfile, threading, uuid
+import csv, datetime as dt, hashlib, json, shutil, tempfile, threading, uuid, weakref
 from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
 
-from . import rules, business_day
+from . import rules, business_day, cost_fields
+from .activity import ActivityGate
 
 REQUIRED = ['运单号', '交件时间', '省', '结算重量(kg)', '总费用(元)']
-# Volatile columns that change without changing the bill; excluded from the content fingerprint.
-VOLATILE = {'签收时间'}
 
 # ship column -> original column (None = derived after the copy).
 ATTRS = {'policy_business': '政策业务类型', 'channel': '渠道类型', 'client_type': '客户类型', 'weight_adjust': '结算重量调整类型',
@@ -72,7 +71,12 @@ class Warehouse:
         (self.home / 'originals').mkdir(exist_ok=True)
         self.path = self.home / 'warehouse.duckdb'
         self.con = duckdb.connect(str(self.path))
-        self.wlock = threading.Lock()
+        self.wlock = threading.RLock()
+        self.gate = ActivityGate()
+        self._cursors = weakref.WeakSet()
+        self.maintenance_generation = 0
+        self.maintenance_state = None
+        self.last_health = None
         self.jobs = {}
         self.con.execute('''
         CREATE TABLE IF NOT EXISTS meta(key VARCHAR PRIMARY KEY, value VARCHAR);
@@ -152,10 +156,21 @@ class Warehouse:
             ' WHERE batch = ?' if batch else ''), [batch] if batch else [])
 
     def cursor(self):
-        return self.con.cursor()
+        c = self.con.cursor()
+        self._cursors.add(c)
+        return c
+
+    def activity(self):
+        return self.gate.shared()
 
     @contextmanager
     def snapshot(self):
+        with self.activity():
+            with self._snapshot() as value:
+                yield value
+
+    @contextmanager
+    def _snapshot(self):
         """Read-only transaction: every query and the version number come from the same committed state."""
         c = self.cursor()
         c.execute('BEGIN TRANSACTION')
@@ -243,6 +258,10 @@ class Warehouse:
         return {'jobs': [jid]}
 
     def import_file(self, path, name=None, job=None, group_id=None):
+        with self.activity():
+            return self._import_file(path, name, job, group_id)
+
+    def _import_file(self, path, name=None, job=None, group_id=None):
         from . import imports
         job = job if job is not None else {}
         path=Path(path);name=name or path.name
@@ -256,7 +275,13 @@ class Warehouse:
             digest=sha.hexdigest()
             def duplicate():
                 c=self.cursor();imports.require_open(c,gid)
-                old=c.execute("SELECT b.id,b.stats FROM batches b WHERE (b.sha256=? OR starts_with(b.sha256,?)) AND EXISTS (SELECT 1 FROM import_files f JOIN import_groups g ON g.id=f.group_id WHERE f.batch_id=b.id AND g.status<>'undone') ORDER BY b.created DESC LIMIT 1",[digest,digest+'#']).fetchone()
+                old=c.execute("""SELECT b.id,b.stats FROM batches b WHERE (b.sha256=? OR starts_with(b.sha256,?))
+                    AND EXISTS (SELECT 1 FROM import_files f JOIN import_groups g ON g.id=f.group_id
+                                WHERE f.batch_id=b.id AND g.status<>'undone' AND g.pruned_at IS NULL)
+                    AND EXISTS (SELECT 1 FROM import_members m WHERE m.batch_id=b.id)
+                    AND NOT EXISTS (SELECT 1 FROM import_members m LEFT JOIN ship s ON s.id=m.row_id
+                                    WHERE m.batch_id=b.id AND (s.id IS NULL OR s.state NOT IN (0,1,2)))
+                    ORDER BY b.created DESC LIMIT 1""",[digest,digest+'#']).fetchone()
                 if not old:return None
                 stats=json.loads(old[1]);stats.update(new=0,replaced=0,conflict=0,duplicate=stats['rows'],system=0)
                 imports.file_link(c,gid,old[0],name,stats)
@@ -344,15 +369,24 @@ class Warehouse:
             for col in cols:
                 if col not in raw_cols:
                     c.execute('ALTER TABLE raw ADD COLUMN %s VARCHAR' % q(col))
-            hash_cols = sorted(x for x in cols if x not in VOLATILE)
-            fingerprint = 'md5(concat_ws(chr(31), %s))' % ', '.join("coalesce(%s, '')" % q(x) for x in hash_cols)
+            fingerprint = cost_fields.fingerprint(cols)
+            # Only compare legacy raw rows for waybills present in this upload; retain their old hash.
+            raw_cols.update(cols)
+            legacy_fp = cost_fields.fingerprint(raw_cols, 'r.')
+            c.execute('''CREATE OR REPLACE TEMP TABLE existing_costs AS
+                SELECT s.id, s.hash AS cost_hash FROM ship s WHERE state IN (0,1,2) AND starts_with(hash,?)
+                    AND waybill IN (SELECT coalesce(trim("运单号"),'') FROM stage)
+                UNION ALL
+                SELECT s.id, '''+legacy_fp+''' FROM ship s JOIN raw r ON r.id=s.id
+                WHERE s.state IN (0,1,2) AND NOT starts_with(s.hash,?)
+                    AND s.waybill IN (SELECT coalesce(trim("运单号"),'') FROM stage)''', [cost_fields.PREFIX]*2)
             col = lambda n: q(n) if n in cols else 'NULL'
             text = lambda n: "coalesce(trim(%s), '')" % col(n)
             rows = c.execute('SELECT count(*) FROM stage').fetchone()[0]
             c.execute('''CREATE OR REPLACE TEMP TABLE staged AS
               WITH h AS (SELECT *, {fp} AS _hash, CAST(_line AS INTEGER) AS _ln FROM stage),
               d AS (SELECT * FROM h QUALIFY row_number() OVER (PARTITION BY _hash ORDER BY _sheet, _ln) = 1)
-              SELECT nextval('ship_id') AS _id, d.* FROM d WHERE _hash NOT IN (SELECT hash FROM ship WHERE state IN (0,1,2))'''.format(fp=fingerprint))
+              SELECT nextval('ship_id') AS _id, d.* FROM d WHERE _hash NOT IN (SELECT cost_hash FROM existing_costs)'''.format(fp=fingerprint))
             c.execute('CREATE OR REPLACE TEMP TABLE ambiguous_waybills AS SELECT '+text('运单号')+' AS waybill FROM stage GROUP BY 1 HAVING count(DISTINCT '+fingerprint+')>1')
             new = c.execute('SELECT count(*) FROM staged').fetchone()[0]
             imports.event(c,group_id,bid,'SELECT id FROM ship WHERE waybill IN (SELECT '+text('运单号')+' FROM staged)')
@@ -380,6 +414,8 @@ class Warehouse:
             self._fill_attrs(c, bid)
             c.execute("UPDATE ship SET flags = %s, issue = CASE WHEN state = 0 THEN '同运单号内容不同：新版本或补收待确认' ELSE '' END WHERE batch = ?" % rules.FLAGS_SQL, [bid])
             if conflict_rule=='replace':
+                from . import retention
+                retention.retire(c, group_id, 'SELECT id FROM ship WHERE batch<>? AND waybill IN (SELECT waybill FROM ship WHERE batch=?) AND waybill NOT IN (SELECT waybill FROM ambiguous_waybills) AND state IN (0,1,2)', [bid,bid])
                 c.execute("UPDATE ship SET state=-1,issue='已被最新导入替换' WHERE batch<>? AND waybill IN (SELECT waybill FROM ship WHERE batch=?) AND waybill NOT IN (SELECT waybill FROM ambiguous_waybills) AND state IN (0,1,2)",[bid,bid])
                 c.execute("UPDATE ship SET state=1,issue='' WHERE batch=? AND waybill NOT IN (SELECT waybill FROM ambiguous_waybills)",[bid])
             c.execute("UPDATE ship SET state=0,issue='同文件存在多个版本，请逐条核对' WHERE batch=? AND waybill IN (SELECT waybill FROM ambiguous_waybills)",[bid])
@@ -389,7 +425,7 @@ class Warehouse:
                      'replaced': replacements if conflict_rule=='replace' else 0, 'minDay': str(s[3]) if s[3] else None, 'maxDay': str(s[4]) if s[4] else None,
                      'minSendDay': str(s[5]) if s[5] else None, 'maxSendDay': str(s[6]) if s[6] else None}
             c.execute('INSERT INTO batches VALUES (?, ?, ?, ?, ?)', [bid, name, digest, now(), json.dumps(stats, ensure_ascii=False)])
-            c.execute('INSERT INTO import_members SELECT ?,s.id FROM ship s WHERE hash IN (SELECT '+fingerprint+' FROM stage) QUALIFY row_number() OVER (PARTITION BY hash ORDER BY id DESC)=1',[bid])
+            c.execute('INSERT INTO import_members SELECT ?,id FROM (SELECT id,hash AS cost_hash FROM ship WHERE batch=? UNION ALL SELECT id,cost_hash FROM existing_costs WHERE cost_hash IN (SELECT '+fingerprint+' FROM stage)) QUALIFY row_number() OVER (PARTITION BY cost_hash ORDER BY id DESC)=1',[bid,bid])
             imports.file_link(c,group_id,bid,name,stats)
             self.audit(c, '导入账单', {'batch': bid, 'name': name, 'stats': stats})
             if new:self.bump(c)
@@ -401,6 +437,7 @@ class Warehouse:
             c.execute('DROP TABLE IF EXISTS stage')
             c.execute('DROP TABLE IF EXISTS staged')
             c.execute('DROP TABLE IF EXISTS ambiguous_waybills')
+            c.execute('DROP TABLE IF EXISTS existing_costs')
             c.close()
         return stats
 
@@ -443,6 +480,8 @@ class Warehouse:
                     gid=imports.group_for_row(c,rid)
                     imports.event(c,gid,ids_sql='SELECT id FROM ship WHERE waybill=?',args=[r[0]])
                     if action == 'replace':
+                        from . import retention
+                        retention.retire(c, gid, 'SELECT id FROM ship WHERE waybill=? AND state IN (1,2)', [r[0]])
                         c.execute('UPDATE ship SET state=-1, issue=\'已被新版本替换\' WHERE waybill=? AND state IN (1, 2)', [r[0]])
                         c.execute("UPDATE ship SET state=1, issue='已人工确认替换旧版本' WHERE id=?", [rid])
                     elif action == 'append':

@@ -6,6 +6,7 @@ sys.path.insert(0, str(ROOT))
 from server import workbook, multi_workbook
 from v2 import analytics
 from v2.store import Warehouse
+from v2.version import VERSION
 
 H = ['运单号', '计费状态', '交件时间', '寄件时间', '省', '市', '区', '结算重量(kg)', '总费用(元)', '派费合计', '中转费合计', '面单加价(元)',
      '所属客户', '电子面单账号', '客户补贴类型', '政策操作类型', '增值类型', '揽件网点重量(KG)', '集包网点重量(KG)', '中心实重(KG)', '签收时间']
@@ -184,7 +185,7 @@ class V2HTTPTest(unittest.TestCase):
 
     def test_current_entry_and_removed_routes(self):
         with urllib.request.urlopen(self.url+'/') as r:
-            html=r.read().decode();self.assertIn('OUTBOUND COST STUDIO',html);self.assertIn('/v34.bundle.js?v=3.4.0',html)
+            html=r.read().decode();self.assertIn('OUTBOUND COST STUDIO',html);self.assertIn('/v34.bundle.js?v='+VERSION,html)
         with urllib.request.urlopen(self.url+'/api/identity') as r:
             self.assertEqual(json.load(r)['app'],'outbound-cost-studio')
         for path in ['strata','strata/rows','anomalies','snapshots','compare']:

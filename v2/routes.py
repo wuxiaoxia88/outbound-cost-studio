@@ -17,6 +17,15 @@ def warehouse(base):
 
 
 def handle(h, method, data_dir):
+    path=urlparse(h.path).path
+    if not path.startswith('/api/v2/'):return False
+    wh=warehouse(data_dir)
+    # 维护请求自行取得排他锁，其余请求共享锁可并行。
+    if path=='/api/v2/backup':return _handle(h,method,data_dir)
+    with wh.activity():return _handle(h,method,data_dir)
+
+
+def _handle(h, method, data_dir):
     """Returns True when the request was a v2 request (handled, including errors)."""
     u = urlparse(h.path)
     if not u.path.startswith('/api/v2/'):
@@ -70,8 +79,8 @@ def handle(h, method, data_dir):
             raise ValueError('请求过大')
         req = json.loads(h.rfile.read(size) or b'{}')
         if route=='backup':
-            from .operations import backup
-            return h.reply(backup(wh)) or True
+            from .operations import backup, maintain
+            return h.reply(maintain(wh) if req.get('maintain') else backup(wh)) or True
         if route=='batches/start':return h.reply(imports.create(wh,req)) or True
         if route=='batches/finish':return h.reply(imports.finish(wh,req)) or True
         if route=='batches/undo':return h.reply(imports.undo(wh,req)) or True

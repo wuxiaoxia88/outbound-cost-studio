@@ -1,4 +1,4 @@
-"""Import-operation groups and reversible row-state journal; raw records are never deleted."""
+"""Import-operation groups and reversible row-state journal; manual histories are permanent; automatic histories use retention.py."""
 import datetime
 from decimal import Decimal
 import json
@@ -17,6 +17,8 @@ def migrate(wh):
         CREATE TABLE IF NOT EXISTS import_before(event_id BIGINT, row_id BIGINT, before_row VARCHAR);
     ''')
     c.execute("ALTER TABLE import_groups ADD COLUMN IF NOT EXISTS name VARCHAR DEFAULT ''")
+    from . import retention
+    retention.migrate(c)
     # Older files have no upload-operation identifier. Never guess that adjacent uploads were one action.
     c.execute("INSERT INTO import_groups(id,created,status,conflict_rule,legacy) SELECT b.id,b.created,'done','review',TRUE FROM batches b WHERE b.id NOT IN (SELECT batch_id FROM import_files)")
     c.execute('INSERT INTO import_files SELECT b.id,b.id,b.name,b.stats FROM batches b WHERE b.id NOT IN (SELECT batch_id FROM import_files)')
@@ -30,9 +32,11 @@ def create(wh, req=None):
     rule=req.get('conflictRule',wh.config().get('conflictRule','replace'))
     if rule not in ('replace','review'):raise ValueError('冲突规则无效')
     name=str(req.get('name') or '').strip()[:200]
+    source=req.get('source','manual')
+    if source not in ('manual','automatic'):raise ValueError('导入来源无效')
     with wh.wlock:
         gid=uuid.uuid4().hex
-        wh.cursor().execute('INSERT INTO import_groups(id,created,status,conflict_rule,legacy,name) VALUES (?,?,?,?,FALSE,?)',[gid,datetime.datetime.now().isoformat(timespec='microseconds'),'open',rule,name])
+        wh.cursor().execute('INSERT INTO import_groups(id,created,status,conflict_rule,legacy,name,source) VALUES (?,?,?,?,FALSE,?,?)',[gid,datetime.datetime.now().isoformat(timespec='microseconds'),'open',rule,name,source])
     return {'id':gid}
 
 
@@ -70,9 +74,10 @@ def file_link(c,gid,bid,name,stats):
 
 
 def _read(c,gid,details=True):
-    g=c.execute('SELECT id,created,status,conflict_rule,legacy,name FROM import_groups WHERE id=?',[gid]).fetchone()
+    g=c.execute('SELECT id,created,status,conflict_rule,legacy,name,source,pruned_at FROM import_groups WHERE id=?',[gid]).fetchone()
     if not g:raise ValueError('导入记录不存在')
-    result=dict(zip(('id','created','status','conflictRule','legacy','name'),g))
+    result=dict(zip(('id','created','status','conflictRule','legacy','name','source','prunedAt'),g))
+    result['undoDisabledReason']='旧版本已清理，不可撤销' if result['prunedAt'] else ''
     files=c.execute('SELECT batch_id,name,stats FROM import_files WHERE group_id=?',[gid]).fetchall()
     result['files']=[{'id':b,'name':n,**json.loads(s)} for b,n,s in files]
     result['stats']={k:sum(f.get(k,0) or 0 for f in result['files']) for k in ('rows','new','duplicate','conflict','replaced')}
@@ -111,6 +116,7 @@ def undo(wh,req):
             if req.get('expectedVersion') is None or int(req['expectedVersion'])!=wh.version(c):
                 raise VersionConflict('数据已更新，请刷新导入记录再撤销')
             g=_read(c,gid,False)
+            if g['prunedAt']:raise ValueError('旧版本已清理，不可撤销')
             if g['status'] in ('open','undone'):raise ValueError('该次导入尚未结束或已经撤销')
             events=c.execute('SELECT id,new_batch FROM import_events WHERE group_id=? ORDER BY id DESC',[gid]).fetchall()
             if g['legacy']:
@@ -136,6 +142,8 @@ def undo(wh,req):
             if backfill_return:wh._fill_return_bill(c,'SELECT id FROM undo_ids')
             from . import business_day
             business_day.fill(c,'SELECT id FROM undo_ids')
+            # 只撤销本次恢复为非替换状态的计时；更早已退役的行保留原来的被替换时间。
+            c.execute("DELETE FROM retirements WHERE row_id IN (SELECT s.id FROM ship s JOIN undo_ids u ON u.id=s.id WHERE s.state<>-1 OR s.issue<>'已被最新导入替换')")
             c.execute("UPDATE import_groups SET status='undone' WHERE id=?",[gid]);wh.audit(c,'撤销导入',{'group':gid});wh.bump(c);version=wh.version(c);c.execute('COMMIT')
         except Exception:c.execute('ROLLBACK');raise
         finally:c.close()

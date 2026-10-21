@@ -58,8 +58,8 @@ class Responses:
         # Duplicate-only imports change metadata without changing dataVersion.
         with self.wh.snapshot() as (c,v):
             batches=c.execute('SELECT count(*) FROM batches').fetchone()[0]
-            groups=c.execute('SELECT id,status FROM import_groups ORDER BY id').fetchall()
-        return v,batches,tuple(groups)
+            groups=c.execute('SELECT id,status,pruned_at FROM import_groups ORDER BY id').fetchall()
+        return v,batches,tuple(groups),datetime.now(SHANGHAI).date().isoformat(),self.wh.maintenance_generation
 
     def sync(self):
         rev=self.current()
@@ -69,6 +69,9 @@ class Responses:
         return rev
 
     def get(self, kind, req=None):
+        with self.wh.activity():return self._get(kind,req)
+
+    def _get(self, kind, req=None):
         req=req or {};rev=self.sync()
         if kind=='analysis':
             with self.wh.snapshot() as (c,v):

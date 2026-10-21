@@ -30,6 +30,10 @@ function quoteSelection(result,rows,cols){
   return {rows:selectedRows.length,cols:selectedCols.length,cells:selectedRows.flatMap(r=>selectedCols.map(i=>r.cells[i]).filter(c=>c&&c.price!=null))};
 }
 const validNumber=s=>String(s).trim()!=='' && /^(?:\d+\.?\d*|\.\d+)$/.test(String(s).trim()) && Number.isFinite(Number(s)) && Number(s)>=0;
-const api={validNumber,ownQuoteCustomer,quoteSelection,referenceParts,esc,fmt,int,pct,signed,short,dateLabel,importRange,dateRange,today,selected,normalize};
+function recalculationPending(start,end,clock=today()){
+  const d=new Date(clock+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);const hi=day(d);d.setUTCDate(d.getUTCDate()-3);const lo=day(d);
+  return (!start||start<=hi)&&(!end||end>=lo);
+}
+const api={recalculationPending,validNumber,ownQuoteCustomer,quoteSelection,referenceParts,esc,fmt,int,pct,signed,short,dateLabel,importRange,dateRange,today,selected,normalize};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.V3=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

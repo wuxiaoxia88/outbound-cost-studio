@@ -415,12 +415,20 @@ def process_day(day, record, save, zto, cost, group, raw_root, resume=None, down
     return record
 
 
+def sync_range(args, today=None):
+    today=today or dt.datetime.now(SHANGHAI).date()
+    days=args.recheck_days if args.recheck_days is not None else (7 if today.weekday()==6 else 4)
+    if days<1:raise SyncError('日期范围或复核天数无效')
+    end=dt.date.fromisoformat(args.end) if args.end else today-dt.timedelta(days=1)
+    start=dt.date.fromisoformat(args.start) if args.start else end-dt.timedelta(days=days-1)
+    if start>end:raise SyncError('日期范围或复核天数无效')
+    if end>=today:raise SyncError('只能同步已结束的业务日')
+    return start,end
+
+
 def run(args):
     home, raw_root = Path(args.home).expanduser(), Path(args.raw_root).expanduser()
-    end = dt.date.fromisoformat(args.end) if args.end else dt.datetime.now(SHANGHAI).date()-dt.timedelta(days=1)
-    start = dt.date.fromisoformat(args.start) if args.start else end-dt.timedelta(days=args.recheck_days-1)
-    if start>end or args.recheck_days<1: raise SyncError('日期范围或复核天数无效')
-    if end >= dt.datetime.now(SHANGHAI).date(): raise SyncError('只能同步已结束的业务日')
+    start,end = sync_range(args)
     resumes = {dt.date.fromisoformat(d):(t,p) for d,t,p in args.resume}
     if any(d<start or d>end for d in resumes): raise SyncError('--resume 日期必须在本次范围内')
     restarts = {dt.date.fromisoformat(d) for d in getattr(args,'restart_export',[])}
@@ -435,7 +443,7 @@ def run(args):
         journal=Journal(home); rid=uuid.uuid4().hex; journal.start(rid)
         group=None; started=time.monotonic(); records=[]; failed=False
         try:
-            group=cost.call('/api/v2/batches/start',{'name':f'自动同步 {start}…{end}','conflictRule':'replace'})['id']
+            group=cost.call('/api/v2/batches/start',{'name':f'自动同步 {start}…{end}','conflictRule':'replace','source':'automatic'})['id']
             for offset in range((end-start).days+1):
                 day=start+dt.timedelta(days=offset); t=time.monotonic(); record=journal.previous(day) or {}
                 # 完成过的日期需重新导出，才能发现后续补录/改价。
@@ -485,7 +493,7 @@ def main():
     parser.add_argument('--key-file',default=str(Path.home()/'Library/Application Support/zto-cli/server.json'))
     sub=parser.add_subparsers(dest='command',required=True)
     go=sub.add_parser('run'); go.add_argument('--from',dest='start'); go.add_argument('--to',dest='end')
-    go.add_argument('--recheck-days',type=int,default=3)
+    go.add_argument('--recheck-days',type=int,default=None,help='默认4天，周日7天；显式数值优先')
     go.add_argument('--resume',nargs=3,action='append',default=[],metavar=('DAY','TASK_ID','FILE'),help='核实原任务后接续已有文件，不重复创建导出')
     go.add_argument('--restart-export',action='append',default=[],metavar='DAY',help='人工确认旧任务不再使用后，对指定日期另建导出；旧日志保留')
     status=sub.add_parser('status');status.add_argument('--days',type=int,default=7)
@@ -495,8 +503,9 @@ def main():
         if args.command=='run': return run(args)
         if args.command=='backup':
             client=HTTP(args.cost_url);client.headers['X-App-Token']=client.call('/api/bootstrap')['token']
-            result=client.call('/api/v2/backup',{},timeout=600)
-            print(f"出港备份完成：{result['file']}；数据版本 {result['dataVersion']}；SHA-256 {result['sha256']}");return 0
+            result=client.call('/api/v2/backup',{'maintain':True},timeout=3600)
+            if not result.get('ok'):raise SyncError(result.get('summary','备份后整理失败，原库保留'))
+            print(f"出港备份完成：{result['file']}；数据版本 {result['dataVersion']}；SHA-256 {result['sha256']}；{result['summary']}");return 0
         home=Path(args.home).expanduser()
         if not (home/'sync_runs.duckdb').exists(): print('尚无同步记录');return 0
         with process_lock(home):
