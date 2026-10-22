@@ -3,22 +3,22 @@ const qs={includeAddon:false,target:'',basis:'selection',subsidyMode:'target',su
 let qt=null;
 function ownQuote(){return V3.ownQuoteCustomer(qs.saved?qs.result.request.customers:st.sel,qs.target,qs.basis)}
 function defaultQuoteSubsidy(){qs.subsidyMode='target';qs.subsidyType=''}
-function quoteRequest(){return {...request(),schema:'v3',target:qs.target,basis:qs.basis,subsidyType:qs.subsidyType,subsidyMode:qs.subsidyMode,mode:qs.mode,value:qs.value,overrides:{...qs.overrides},flows:qs.flows,includeAddon:qs.includeAddon}}
+function quoteRequest(){return {...request(),weightRange:null,expandBand:[],bands:{mode:'smart'},costUnit:'auto',level:qs.level==='city'?'city':'province',schema:'v3',target:qs.target,basis:qs.basis,subsidyType:qs.subsidyType,subsidyMode:qs.subsidyMode,mode:qs.mode,value:qs.value,overrides:{...qs.overrides},flows:qs.flows,includeAddon:qs.includeAddon}}
 function enterQuote(scope){
   NumericInputs.clear('quote.');
   const context=JSON.stringify({customers:st.sel,start:st.start,end:st.end,dateBasis:st.dateBasis,version:st.meta.dataVersion,simulation:st.sim,excludeZones:st.excludeZones});
   if(!scope&&qs.context===context&&qs.result){closeDrawer(false);st.page='quote';render();refreshQuotes();return}qs.context=context;
-  qs.overrides={};qs.saved=null;qs.result=null;qs.rows.clear();qs.cols.clear();qs.flows=scope?[scope.flow]:undefined;
+  qs.level=scope?.level||st.level;qs.overrides={};qs.saved=null;qs.result=null;qs.rows.clear();qs.cols.clear();qs.flows=scope?(scope.flows||[scope.flow]):undefined;
   qs.includeAddon=false;qs.target=Array.isArray(st.sel)&&st.sel.length===1?st.sel[0]:'';qs.basis='selection';defaultQuoteSubsidy();
   if(scope)for(let i=0;i<7;i++){const b=[[0,.5],[.5,1],[1,1.5],[1.5,2],[2,3],[3,5],[5,Infinity]][i];if(b[1]>scope.band.lo&&b[0]<(scope.band.hi??Infinity))qs.cols.add(i)}
-  if(scope)qs.rows.add(scope.flow);
+  if(scope)for(const f of qs.flows)qs.rows.add(f);
   closeDrawer(false);st.page='quote';refreshQuotes();updateQuote();
 }
 async function refreshQuotes(){try{qs.list=(await api('quotes?schema=v3')).quotes;if(st.page==='quote'&&!document.activeElement?.matches('input'))render()}catch(e){toast(e.message)}}
 function updateQuote(){const g=++qs.generation;clearTimeout(qt);qs.pending=true;qs.error=null;qs.saved=null;render();qt=setTimeout(async()=>{try{const r=await api('quote/preview',quoteRequest());if(g!==qs.generation)return;qs.result=r;qs.pending=false;render()}catch(e){if(g!==qs.generation)return;qs.pending=false;qs.error=e.message;render()}},200)}
 function renderQuote(){
  const active=document.activeElement,identity=active?.id||null,key=active?.dataset.q,start=active?.selectionStart,end=active?.selectionEnd;
- $('#app').innerHTML=quotePage();const next=key?[...document.querySelectorAll('[data-q]')].find(x=>x.dataset.q===key):identity?document.getElementById(identity):null;
+ $('#app').innerHTML=(st.weightRange?`<div class="range-strip">分析页当前聚焦 ${esc(FocusMath.label(st.weightRange))}，报价不受影响（仍为全部重量段）。</div>`:'')+quotePage();const next=key?[...document.querySelectorAll('[data-q]')].find(x=>x.dataset.q===key):identity?document.getElementById(identity):null;
  if(next&&!next.disabled&&next.tagName==='INPUT'){next.focus({preventScroll:true});try{if(start!=null)next.setSelectionRange(start,end)}catch{}}
 }
 function quotePage(){const r=qs.result,t=r?{...r.summary,editedCells:r.summary.editedCells+(r.remoteStats?.editedCells||0),lossCells:r.summary.lossCells+(r.remoteStats?.lossCells||0)}:null,disabled=qs.pending||!!qs.saved,selection=V3.quoteSelection(r,qs.rows,qs.cols);

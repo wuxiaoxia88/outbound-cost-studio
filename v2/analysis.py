@@ -13,12 +13,12 @@ import re
 import threading
 import time
 
-from . import rules, simulation, history, regions
+from . import rules, simulation, history, regions, weight_focus
 
 FIELDS = ('n', 'w', 'fee', 'disp', 'tran', 'mf', 'system', 'subsidy', 'rebate', 'adj', 'subN')
 SIZE = len(FIELDS)
 N, W, FEE, DISP, TRAN, MF, SYSTEM, SUB, REB, ADJ, SUBN = range(SIZE)
-U05 = 'least(greatest(cast(ceil(coalesce(weight,0)*20-1e-9) AS INTEGER),1),120)'
+U05 = 'greatest(cast(ceil(coalesce(weight,0)*20-1e-9) AS INTEGER),1)'
 DEFAULTS = {'baseWidth': .5, 'mainShare': .4, 'secondaryShare': .1, 'tailShare': .02, 'minGroupN': 300, 'steps': None}
 REGION = {'华东': ['上海', '江苏省', '浙江省', '安徽省'], '华南': ['广东省', '福建省', '广西壮族自治区', '海南省'],
           '华北': ['北京', '天津', '河北省', '山西省', '内蒙古自治区', '山东省'], '华中': ['河南省', '湖北省', '湖南省', '江西省'],
@@ -95,12 +95,13 @@ def settings(wh, req, cur):
     f = {k: req.get(k) for k in ('start', 'end')}
     f['dateBasis'] = req.get('dateBasis') or cfg.get('dateBasis', 'send')
     f['excludeRules'] = req.get('excludeRules', cfg.get('excludeRules', rules.DEFAULT_EXCLUDE))
+    if req.get('weightRange') is not None:f['weightRange']=weight_focus.validate(req['weightRange'])
     region_config = cfg['regionGroups']
     f.update(regions.scope(region_config,req.get('excludeZones')))
     rules.filter_sql(f)
     rules.exclude_mask(f['excludeRules'])
     cost = req.get('cost') or {}
-    return {'scope': f, 'regionGroups':region_config, 'parameters': parameters(req.get('analysis', cfg.get('analysis'))),
+    return {'scope': f, 'costUnitLine':cfg.get('costUnitLine',3), 'regionGroups':region_config, 'parameters': parameters(req.get('analysis', cfg.get('analysis'))),
             'policies': rules.policies(cost.get('subsidyPolicies', cfg['subsidyPolicies'])),
             'deductRebate': bool(cost.get('deductRebate', cfg.get('deductRebate'))),
             'adjustments': rules.adjustments(cost.get('adjustments', cfg.get('adjustments')))}
@@ -142,11 +143,17 @@ def roll01(cp):
 
 
 def dist(cb, quantum=20):
-    out = [zero() for _ in range(6 * quantum + 1)]
+    top=max((q for cp in cb.values() for q in cp),default=120)
+    out = [zero() for _ in range(max(6*quantum,top if quantum==20 else (top+1)//2)+1)]
     for cp in cb.values():
         for q, v in cp.items():
             add(out[q if quantum == 20 else (q + 1) // 2], v)
     return out
+
+
+def compact_dist(cb):
+    d=dist(cb,10)
+    return d[:60]+[sumv(d[60:])]
 
 
 def total(cb):
@@ -172,7 +179,7 @@ def smart_bands(d, par, expand=False):
     size = int(par['baseWidth'] * 20)
     bs = []
     for lo in range(0, 120, size):
-        us = list(range(lo + 1, lo + size + 1))
+        us = list(range(lo + 1, lo + size + 1 if lo+size<120 else len(d)))
         bs.append({'lo': lo / 20, 'hi': (lo + size) / 20 if lo + size < 120 else None,
                    'units': us, 'n': sum(d[q][N] for q in us)})
     i, j = 0, len(bs) - 1
@@ -224,13 +231,15 @@ def reference(cp, np, units, np01=None):
         if not c or not c[N]:
             continue
         r = np01.get((q+1)//2)
-        r = r if r and r[N] >= 5 else band
+        r = r if r and (r[N] >= 5 or q>60) else band
         out['coveredN'] += c[N]
         for k in (FEE, SYSTEM, DISP, TRAN, MF):
             sums[k] += c[N] * rate(r, k)
     if out['coveredN']:
         for k, name in ((FEE, 'avg'), (SYSTEM, 'system'), (DISP, 'disp'), (TRAN, 'tran'), (MF, 'mf')):
             out[name] = sums[k] / out['coveredN']
+    kg=weight_focus.equivalent_kg({'flow':{q:cp[q] for q in units if q in cp}},{'flow':np})
+    out['perKg']=kg['avg']
     return out
 
 
@@ -239,7 +248,7 @@ def reference_rates(net):
     rates = {}
     for p, cp in net.items():
         micro = roll01(cp)
-        bands = [sum_units(cp, range(b*10+1, b*10+11)) for b in range(12)]
+        bands = [sum_units(cp, range(b*10+1, b*10+11)) for b in range(math.ceil(max(cp,default=120)/10))]
         rates[p] = {u: (v if v[N] >= 5 else bands[(u-1)//5]) for u, v in micro.items()}
     return rates
 
@@ -283,18 +292,20 @@ def critical(cb, net01, steps):
     return {'n':sum(x['n'] for x in detail),'save':sum(x['save'] for x in detail),'detail':detail}
 
 
-def shape(cb, d, n, net_regions, province_order):
-    weights = [sum(v[N] for v in d[b*10+1:b*10+11])/n for b in range(12)]
+def shape(cb, d, n, net_regions, province_order, bands=None):
+    weights = [sum(v[N] for v in d[b*10+1:(b*10+11 if b<11 else len(d))])/n for b in range(12)]
     flows = {p:sum(v[N] for v in cb[p].values())/n for p in sorted(cb,key=lambda p:province_order[p])}
     regions = defaultdict(float)
     for p, share in flows.items():
         regions[REGIONS.get(p,'其他')] += share
-    top = max(range(12),key=lambda b:weights[b])
+    if bands:
+        weights=[sum(d[q][N] for q in b['units'] if q<len(d))/n for b in bands]
+    top = max(range(len(weights)),key=lambda b:weights[b])
     if weights[top]>=.6:
-        label = ('≤0.5kg' if top==0 else '%g–%gkg' % (top*.5,(top+1)*.5))+' 集中'
+        label = (bands[top]['label'] if bands else '≤0.5kg' if top==0 else '5.5kg以上' if top==11 else '%g–%gkg' % (top*.5,(top+1)*.5))+' 集中'
     else:
-        bi = max(range(11),key=lambda b:weights[b]+weights[b+1])
-        label = '%g–%gkg 双主要' % (bi*.5,(bi+2)*.5) if weights[bi]+weights[bi+1]>=.7 else '重量分散'
+        bi = max(range(len(weights)-1),key=lambda b:weights[b]+weights[b+1]) if len(weights)>1 else 0
+        label = ((bands[bi]['label']+' / '+bands[bi+1]['label']) if bands else '%g–%gkg' % (bi*.5,(bi+2)*.5))+' 双主要' if len(weights)>1 and weights[bi]+weights[bi+1]>=.7 else '重量分散'
     ps = sorted(flows,key=lambda p:(-flows[p],province_order[p]))
     tilt = max(regions,key=lambda r:regions[r]-net_regions.get(r,0))
     flabel = re.sub('省|市|壮族自治区|回族自治区|维吾尔自治区|自治区','',ps[0])+'为主' if flows[ps[0]]>=.35 else (
@@ -305,11 +316,12 @@ def shape(cb, d, n, net_regions, province_order):
 def customer_stats(name, cb, ctx):
     t, d = total(cb), dist(cb)
     eq = equivalent(cb,ctx['refs']); cr = critical(cb,ctx['net01'],ctx['steps'])
-    bs = smart_bands(d,ctx['settings']['parameters'])
+    wr=ctx['settings']['scope'].get('weightRange')
+    bs = weight_focus.smart(wr,d,ctx['settings']['parameters']) if wr else smart_bands(d,ctx['settings']['parameters'])
     gap = rate(t,SYSTEM)-eq['system'] if t[N] and eq['system'] is not None else None
     result = {'name':name, 'total':public(t),'avg':rate(t),'avgW':rate(t,W),'eq':eq['avg'],'eqSystem':eq['system'],
               'gap':gap,'critical':cr,'bands':bs,'main':' + '.join(b['label'] for b in bs if b['cls']=='main') or max(bs,key=lambda b:b['n'])['label']}
-    result.update(shape(cb,d,t[N],ctx['netRegions'],ctx['provinceOrder']))
+    result.update(shape(cb,d,t[N],ctx['netRegions'],ctx['provinceOrder'],ctx.get('shapeBands')))
     result['tags'] = (['比网点贵'] if gap is not None and gap>=.03 else ['比网点便宜'] if gap is not None and gap<=-.03 else []) + (
         ['超档件多'] if cr['n']/t[N]>=.15 else [])
     return result
@@ -351,6 +363,7 @@ def build_data(cur, s):
 def build_context(cur, s, data):
     ctx={**data,'settings':s,'data':data}
     ctx['steps'] = s['parameters']['steps'] if s['parameters']['steps'] is not None else ctx['stepsAuto']
+    if s['scope'].get('weightRange'):ctx['shapeBands']=weight_focus.smart(s['scope']['weightRange'],dist(ctx['net']),s['parameters'])
     stats = [customer_stats(name,cb,ctx) for name,cb in ctx['cubes'].items()]
     stats.sort(key=lambda x:(-x['total']['n'],x['name']))
     ctx['stats'] = {x['name']:x for x in stats}
@@ -368,7 +381,8 @@ def build_context(cur, s, data):
         g['members'].append(x['name']); g['n']+=x['total']['n']; g['fee']+=x['total']['fee']
     ordered = sorted(groups.values(),key=lambda x:-x['n'])
     for g in ordered:
-        g['distribution']=[v[N] for v in dist(combine(ctx['cubes'],g['members']),10)[1:]]
+        gd=dist(combine(ctx['cubes'],g['members']))
+        g['distribution']=[sum(gd[q][N] for q in b['units'] if q<len(gd)) for b in ctx['shapeBands']] if ctx.get('shapeBands') else [v[N] for v in compact_dist(combine(ctx['cubes'],g['members']))[1:]]
     ctx['clusters'] = {'groups':[g for g in ordered if len(g['members'])>1],
                        'unique':[g for g in ordered if len(g['members'])==1],
                        'smallCustomers':len(small),'smallN':sum(ctx['stats'][x]['total']['n'] for x in small),
@@ -425,7 +439,7 @@ def level_cubes(ctx,cur,level,names=None,all_view=False):
         return ctx['cubes'],ctx['net']
     if level=='zone':
         cfg=ctx['settings']['regionGroups']
-        return {n:regions.cube(cb,cfg) for n,cb in ctx['cubes'].items()},regions.cube(ctx['net'],cfg)
+        return {n:regions.cube(cb,cfg,bool(ctx['settings']['scope'].get('weightRange'))) for n,cb in ctx['cubes'].items()},regions.cube(ctx['net'],cfg,bool(ctx['settings']['scope'].get('weightRange')))
     with _CACHE_LOCK:
         data=ctx['data']
         if 'cityNet' not in data:
@@ -487,7 +501,7 @@ def heat(cb,net,bands,all_n,show_all=False,all_view=False):
             sums={k:float(sum(Decimal(str(x[k])) for x in vals)) for k in FIELDS[1:]}
             cols.append({'n':n,**sums,'avg':sums['fee']/n if n else None,'avgW':sums['w']/n if n else None,'share':n/all_n if all_n else 0})
         n=sum(c['n'] for c in cols); fee=sum(c['fee'] for c in cols)
-        return {'flow':label,'cells':cols,'total':{'n':n,'fee':fee,'avg':fee/n if n else None,'avgW':sum(c['w'] for c in cols)/n if n else None},'members':[r['flow'] for r in rs]}
+        return {'flow':label,'cells':cols,'total':{'n':n,'fee':fee,'avg':fee/n if n else None,'avgW':sum(c['w'] for c in cols)/n if n else None,'w':sum(c['w'] for c in cols),'system':sum(c['system'] for c in cols)},'members':[r['flow'] for r in rs]}
     return {'rows':rows if show_all else rows[:12], 'rowCount':len(rows),'cuts':cuts,
             'rest':aggregate(rows[12:],'其余') if not show_all and len(rows)>12 else None,
             'total':aggregate(rows,'全部流向'),'bands':bands}
@@ -543,7 +557,7 @@ def analysis(wh,req):
         ctx=context(wh,req,cur,version); names,all_view=selection(req,ctx); level=level_of(req)
         phase('context')
         compare_band=integer(req['compareBand'],'对比重量段',0,11) if req.get('compareBand') is not None else None
-        cache_key=(tuple(names),all_view,level,bool(req.get('expand')),bool(req.get('showAll')),compare_band)
+        cache_key=(tuple(names),all_view,level,bool(req.get('expand')),bool(req.get('showAll')),compare_band,json.dumps(req.get('bands'),sort_keys=True),tuple(req.get('expandBand') or []))
         # Immutable cached results: callers must never mutate returned structures.
         with _CACHE_LOCK:
             result=ctx['views'].get(cache_key)
@@ -551,7 +565,9 @@ def analysis(wh,req):
             cb=ctx['net'] if all_view else combine(ctx['cubes'],names)
             t=total(cb); d=dist(cb); d01=dist(cb,10)
             eq=equivalent(cb,ctx['refs']); cr=critical(cb,ctx['net01'],ctx['steps'])
-            bands=smart_bands(d,ctx['settings']['parameters'],bool(req.get('expand')) and level=='province')
+            legacy=smart_bands(d,ctx['settings']['parameters'],bool(req.get('expand')) and level=='province')
+            bands,base_bands,band_spec=weight_focus.bands(d,ctx['settings']['parameters'],req,legacy)
+            if req.get('expand') and not req.get('weightRange') and band_spec['mode']=='smart':base_bands=smart_bands(d,ctx['settings']['parameters'])
             cubes,net=level_cubes(ctx,cur,level,names,all_view)
             heat_cb=net if all_view else combine(cubes,names)
             h=heat(heat_cb,net,bands,t[N],True,all_view)
@@ -564,7 +580,7 @@ def analysis(wh,req):
                     'excluded':ex,'network':public(ctx['netTotal']),'steps':ctx['steps'],'stepsAuto':ctx['stepsAuto'],
                     'distribution':[dict(u=u,**public(v)) for u,v in enumerate(d01) if u],
                     'networkDistribution':[dict(u=u,**public(v)) for u,v in enumerate(dist(ctx['net'],10)) if u],
-                    'bands':bands,'baseBands':smart_bands(d,ctx['settings']['parameters']),'heat':h,'insights':{'mainBands':[b for b in bands if b['cls']=='main'],
+                    'bands':bands,'baseBands':base_bands,'bandSpec':band_spec,'heat':h,'insights':{'mainBands':[b for b in bands if b['cls']=='main'],
                         'largestStep':max(cr['detail'],key=lambda x:x['save'],default=None),'systemGap':gap,'excludedN':ex['n']},
                     'comparison':[], 'similar':[], 'cluster':None}
             if mode=='all':
@@ -578,12 +594,14 @@ def analysis(wh,req):
                     result['cluster']=next((g for g in ctx['clusters']['groups']+ctx['clusters']['unique'] if g['key']==st['key']),None)
                 if mode=='multi':
                     active=[n for n in names if n in ctx['stats']]
-                    result['comparison']=[{**ctx['stats'][n],'distribution':[{'u':u,'n':v[N],'fee':v[FEE]/10000} for u,v in enumerate(dist(ctx['cubes'][n],10)) if u]} for n in active]
+                    result['comparison']=[{**ctx['stats'][n],'distribution':[{'u':u,'n':v[N],'fee':v[FEE]/10000} for u,v in enumerate(compact_dist(ctx['cubes'][n])) if u]} for n in active]
                     result['decomposition']={'a':active[0],'b':'network',**_decompose(ctx['cubes'][active[0]],ctx['net'],ctx)} if active else None
                     result['flowStructure']=[{'name':n,'shares':ctx['stats'][n]['flowShares']} for n in active]
-                    fixed=[{'lo':b*.5,'hi':(b+1)*.5 if b<11 else None,'units':list(range(b*10+1,b*10+11)),
+                    fixed=[{'lo':b*.5,'hi':(b+1)*.5 if b<11 else None,'units':list(range(b*10+1,b*10+11 if b<11 else len(d))),
                             'label':('%g–%gkg'%(b*.5,(b+1)*.5)) if b<11 else '5.5kg以上'} for b in range(12)]
-                    bi=compare_band if compare_band is not None else max(range(12),key=lambda b:sum(d[q][N] for q in fixed[b]['units']))
+                    if ctx['settings']['scope'].get('weightRange'):fixed=base_bands
+                    if compare_band is not None and compare_band>=len(fixed):raise ValueError('对比重量段已变化，请重新选择')
+                    bi=compare_band if compare_band is not None else max(range(len(fixed)),key=lambda b:sum(d[q][N] for q in fixed[b]['units']))
                     result.update(sameBands=fixed,sameBand=bi)
                     result['sameCells']=[{'name':n,'heat':heat(ctx['cubes'][n],ctx['net'],[fixed[bi]],ctx['stats'][n]['total']['n'],True)} for n in active]
                     result['sameNetwork']=heat(ctx['net'],ctx['net'],[fixed[bi]],ctx['netTotal'][N],True,True)
@@ -605,12 +623,13 @@ def analysis(wh,req):
         result['scope']={**result['scope'],'zoneExcluded':result['zones']['excluded']}
         if level=='zone':
             ordered={g['name']:i for i,g in enumerate(regions.groups(cfg))}
-            result['heat']['rows'].sort(key=lambda r:ordered[r['flow']])
+            result['heat']['rows'].sort(key=lambda r:ordered.get(r['flow'],len(ordered)))
             ph=simulation.heat(heat(cb,ctx['net'],result['bands'],result['overview']['n'],True,all_view),cb,result['simulation']['items'],result['simulation']['constants'],(result['aftersales']['per'] or 0) if result['simulation']['items']['addon']['on'] else 0)
             for row in result['heat']['rows']:
-                row['provinces']=[p for p in ph['rows'] if regions.zone_of(p['flow'],cfg)==row['flow']]
+                row['provinces']=[p for p in ph['rows'] if (regions.zone_of(p['flow'],cfg) or '未分组')==row['flow']]
         from . import band_measure
         band_measure.attach(cur,ctx,result,req)
+        weight_focus.attach(cur,ctx,result,req,full)
         result['heat']['allRows']=result['heat']['rows']
         result['heat']['topRest']=heat_remainder(result['heat']['allRows'][12:],result['bands'],result['overview']['n']) if level!='zone' else None
         if level!='zone' and not req.get('showAll'):
@@ -628,63 +647,8 @@ def cell(wh,req):
     with wh.snapshot() as (cur,version):
         ctx=context(wh,req,cur,version);names,all_view=selection(req,ctx);level=level_of(req)
         from . import band_measure
-        if all_view and band_measure.specification(req.get('bands'))['mode']!='smart':
-            return band_measure.cell(cur,wh,ctx,req,version)
-        if level=='zone':raise ValueError('请展开区域后选择省份明细')
-        band=req.get('band') or {};lo=rules.finite(band.get('lo',0),'重量下限')
-        hi=rules.finite(band['hi'],'重量上限') if band.get('hi') is not None else None
-        if lo<0 or lo>=6 or (hi is not None and (hi<=lo or hi>=6)) or abs(lo*20-round(lo*20))>1e-8 or (hi is not None and abs(hi*20-round(hi*20))>1e-8):
-            raise ValueError('格子范围须为 0.05kg 刻度，末段上限用 null')
-        us=list(range(round(lo*20)+1,round(hi*20)+1 if hi is not None else 121))
-        flows=req.get('flows',[req.get('flow')])
-        if not isinstance(flows,list) or not flows or not all(isinstance(x,str) for x in flows):
-            raise ValueError('请选择流向')
-        flows=list(dict.fromkeys(flows))
-        cubes,net=level_cubes(ctx,cur,level,names,all_view); cb=net if all_view else combine(cubes,names)
-        # Preserve per-flow references when aggregating several destinations.
-        scope_n=total(cb)[N]
-        vals=[cell_value(cb.get(p,{}),net.get(p,{}),us,scope_n) for p in flows]
-        agg=sumv(sum_units(cb.get(p,{}),us) for p in flows)
-        covered=sum(v['ref']['coveredN'] for v in vals)
-        ref={'n':sum(v['ref']['n'] for v in vals),'coveredN':covered}
-        for k in ('avg','system','disp','tran','mf'):
-            ref[k]=sum(v['ref'].get(k,0)*v['ref']['coveredN'] for v in vals if v['ref']['coveredN'])/covered if covered else None
-        cities=[]
-        if level=='province':
-            city_cubes,city_net=level_cubes(ctx,cur,'city',names,all_view)
-            cc=city_net if all_view else combine(city_cubes,names)
-            for p,cp in cc.items():
-                if p.split('/',1)[0] in flows:
-                    v=cell_value(cp,city_net.get(p,{}),us,agg[N])
-                    if v['n']:
-                        cities.append({'flow':p,**v})
-            cities.sort(key=lambda x:(-x['n'],x['flow']))
-        sql,args=base_sql(ctx['settings'])
-        flow_expr="coalesce(province,'')" if level=='province' else "coalesce(province,'')||'/'||coalesce(city,'')"
-        cond=flow_expr+' IN ('+','.join('?' for _ in flows)+') AND '+U05+' BETWEEN ? AND ?'
-        args+=flows+[us[0],us[-1]]
-        if not all_view:
-            cond+=' AND customer IN ('+','.join('?' for _ in names)+')';args+=names
-        page=integer(req.get('page',1),'页码',1);limit=integer(req.get('pageSize',50),'每页条数',1,200)
-        rows=cur.execute(sql+' SELECT id,waybill,customer,province,city,send_day,day,weight,fee,actual,dispatch,transit,waybill_fee,sub,extra,flags,subsidy FROM s WHERE '+cond+' ORDER BY id LIMIT ? OFFSET ?',args+[limit,(page-1)*limit]).fetchall()
-        keys=('id','waybill','customer','province','city','sendDay','handoverDay','weight','system','actual','dispatch','transit','waybillFee','subsidy','adjustment','flags','subsidyType')
-        out_rows=[{k:float(v) if isinstance(v,Decimal) else v.isoformat() if hasattr(v,'isoformat') else v for k,v in zip(keys,row)} for row in rows]
-        sm=simulation.state(wh,req,cur);K=simulation.constants(ctx,sm)
-        ret=simulation.returns(ctx,list(ctx['returns']) if all_view else names,sm)
-        addon=(ret['per'] or 0) if sm['addon']['on'] else 0
-        eff=simulation.effects({p:cb.get(p,{}) for p in flows},sm,K,addon,us)
-        for x in out_rows:
-            u=max(1,math.ceil((x['weight'] or 0)*10-1e-9))
-            delta=sum(simulation.per(k,u,sm,K) for k in sm)+addon
-            if sm['subsidy']['on'] and x['subsidyType']=='一客一价':delta-=sm['subsidy']['v']
-            x['actual']=(x['system'] or 0)+delta
-        for city in cities:
-            city.update(simulation.adjusted(city,simulation.total_effect({city['flow']:cc[city['flow']]},sm,K,addon,us)))
-        return {'simulationLines':[{'key':k,'name':simulation.LABELS[k],'total':eff[k],'per':eff[k]/agg[N] if agg[N] else None} for k in sm if sm[k]['on'] and k!='service'],
-                'version':version,'scope':ctx['settings']['scope'],'level':level,'flows':flows,'band':{'lo':lo,'hi':hi},'total':simulation.adjusted(public(agg),sum(eff.values())),'ref':ref,
-                'gap':rate(agg,SYSTEM)-ref['system'] if agg[N] and ref['system'] is not None else None,
-                'cities':cities,'rows':out_rows,'page':page,'pageSize':limit,'totalRows':agg[N],
-                'quoteScope':{'customers':'all' if all_view else names,'flows':flows,'band':{'lo':lo,'hi':hi},**ctx['settings']['scope']}}
+        return band_measure.cell(cur,wh,ctx,req,version)
+
 
 
 def meta(wh, req=None):

@@ -19,6 +19,7 @@ def preview(wh, req):
         return _preview(wh, req, c, version)
 
 def _preview(wh, req, c, version):
+    req={k:v for k,v in req.items() if k not in ('weightRange','expandBand','binWidth','costUnit')}
     cfg=wh.config(c)['regionGroups'];off=regions.scope(cfg,req.get('excludeZones'))['excludeZones']
     if not off:
         result=_base_preview(wh,req,c,version);result['remoteRows']=[]

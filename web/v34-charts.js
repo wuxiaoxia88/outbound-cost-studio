@@ -27,6 +27,7 @@ function distChart(d,netd,bands,opts={}){
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="重量分布与单票成本">${g}</svg>`}
 
 function overlayChart(list,maxU=rangeU(Array.from({length:61},(_,u)=>({n:list.reduce((n,s)=>n+(s.d[u]?.n||0),0)})))){
+  if(list[0]?.rangeDistribution)return focusOverlay(list);
   const W=1180,H=260,L=46,R=20,T=18,B=36,iw=W-L-R,ih=H-T-B,bw=iw/maxU;
   const series=list.map(s=>{const tot=s.t.n;return s.d.map(x=>st.unit==='share'?x.n/(tot||1):x.n)});
   const sy=nice(0,Math.max(...series.flatMap(a=>a.slice(1,maxU+1))),4),ymax=sy.hi;

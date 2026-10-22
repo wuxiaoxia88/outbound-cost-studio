@@ -192,3 +192,15 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
  #app .bandt-mobile .bmeasure-total .bmeasure-source>*{border-top:2px solid var(--line)}
  #app .bm-fee{font-size:12px;text-align:right;overflow-wrap:anywhere;padding-top:8px}
 }
+/* v3.6: keep expanded/custom ranges inside the phone viewport too. */
+@media(max-width:640px){
+ #app .focus-heat.many-bands .tw{overflow:visible}
+ #app .focus-heat.many-bands table.heat{width:100%;min-width:0}
+ #app .focus-heat.many-bands table.heat th.rowh{width:38px;min-width:0}
+ #app .focus-heat.many-bands table.heat th:last-child,#app .focus-heat.many-bands table.heat td.tot{width:30px;font-size:8px}
+ #app .focus-heat.many-bands table.heat td.c .a{font-size:8px;letter-spacing:-.5px;white-space:normal;overflow-wrap:anywhere}
+ #app .focus-heat.many-bands table.heat td.c .m{font-size:7px;white-space:normal;overflow-wrap:anywhere}
+ #app .focus-heat.many-bands .bandh .bl{font-size:8px;writing-mode:vertical-rl;white-space:nowrap}
+ #app .focus-heat.many-bands .bandh .cls{font-size:7px}
+ #app .focus-heat.many-bands .bact button{font-size:8px}
+}

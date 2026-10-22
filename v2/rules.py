@@ -33,6 +33,7 @@ FLAGS_SQL = '''(CASE WHEN status <> '计费成功' OR coalesce(fee, 0) <= 0 THEN
 
 DEFAULT_BANDS = [{'lo': 0, 'hi': .5}, {'lo': .5, 'hi': 1}, {'lo': 1, 'hi': 2}, {'lo': 2, 'hi': 3}, {'lo': 3, 'hi': 5}, {'lo': 5, 'hi': 9999}]
 DEFAULT_CONFIG = {
+    'costUnitLine': 3,
     'conflictRule': 'replace',
     'bands': DEFAULT_BANDS,
     'bandPresets': [],
@@ -229,6 +230,8 @@ def filter_sql(f):
         if vals:
             where.append('%s IN (%s)' % (col, ','.join('?' * len(vals))))
             args.extend('' if v in (None, '__empty__') else str(v) for v in vals)
+    from .weight_focus import predicate as weight_predicate
+    ww,wa=weight_predicate(f.get('weightRange'));where+=ww;args+=wa
     from .regions import predicate
     extra, ea = predicate(f)
     return where + extra, args + ea

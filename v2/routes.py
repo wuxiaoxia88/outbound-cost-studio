@@ -33,7 +33,7 @@ def _handle(h, method, data_dir):
     route = u.path[len('/api/v2/'):]
     try:
         h.safe()
-        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export'}, 'POST': {'backup','import','batches/start','batches/finish','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
+        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export'}, 'POST': {'backup','import','batches/start','batches/finish','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
         if route not in allowed.get(method,set()):
             return h.reply({'error': '未找到'},404) or True
         wh = warehouse(data_dir)
@@ -88,6 +88,9 @@ def _handle(h, method, data_dir):
             return h.reply((quotation.preview if route=='quote/preview' else quotation.save)(wh,req)) or True
         if route=='analysis':return h.reply(responses.service(wh).get('analysis',req)) or True
         if route=='analysis/details':return h.reply(responses.details(wh,req)) or True
+        if route=='analysis/breakdown':
+            from .weight_focus import breakdown
+            return h.reply(breakdown(wh,req)) or True
         simple = {'matrix': analytics.matrix, 'rows': analytics.rows,
                   'analysis': analysis.analysis, 'analysis/decompose': analysis.decompose, 'analysis/cell': analysis.cell}
         if route in simple:

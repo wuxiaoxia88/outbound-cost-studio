@@ -96,12 +96,14 @@ def zone_of(province, config):
     return next((g['name'] for g in groups(config) if p in g['provinces']),None)
 
 
-def cube(cb, config):
+def cube(cb, config, include_unassigned=False):
     from .analysis import add,zero
     out={}
     for p,cp in cb.items():
         name=zone_of(p,config)
-        if name is None:continue
+        if name is None:
+            if not include_unassigned:continue
+            name='未分组'
         dest=out.setdefault(name,{})
         for u,v in cp.items():add(dest.setdefault(u,zero()),v)
     return out

@@ -1,0 +1,5 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('web/v34-focus.js','utf8').split('const focusState=')[0];const box={module:{exports:{}}};vm.runInNewContext(source,box);const F=box.module.exports;
+test('range input keeps fractional weights and open-ended upper bounds',()=>{assert.equal(JSON.stringify(F.range('3.5','')),JSON.stringify({min:3.5,max:null}));assert.equal(F.label(F.range('3','49')),'3–49kg');for(const args of [['',''],['1.25','5'],['3','3'],['NaN','5']])assert.throws(()=>F.range(...args));});
+test('automatic per kg begins at the column lower boundary',()=>{assert.equal(F.unit('auto',2.9),'ticket');assert.equal(F.unit('auto',3),'kg');assert.equal(F.unit('auto',3,5),'ticket');assert.equal(F.unit('ticket',9),'ticket');assert.equal(F.unit('kg',0),'kg');});
+test('custom points are sorted deduplicated and confined to focus',()=>{assert.equal(JSON.stringify(F.parse('6, 4，4 5',{min:3,max:8}).bps),'[4,5,6]');for(const text of ['3,4','4,8','4.25','4,Infinity',Array.from({length:12},(_,i)=>i+4).join(',')])assert.ok(F.parse(text,{min:3,max:8}).err);});

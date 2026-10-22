@@ -54,7 +54,7 @@ def visible_months(months, current, previous):
     return visible, hidden
 
 
-def _rows(cur, scope, steps):
+def _rows(cur, scope, steps, bands=None):
     """One monthly/period aggregation, exact sums; date sets retain union semantics."""
     where,args=rules.filter_sql(scope)
     where.append('(flags & %d)=0'%rules.exclude_mask(scope['excludeRules']))
@@ -64,16 +64,17 @@ def _rows(cur, scope, steps):
     stats={n:{'n':cnt,'w':float(w),'fee':float(f),'criticalN':cn} for n,cnt,w,f,cn in cur.execute(sql,critargs+args).fetchall()}
     dates=defaultdict(set)
     for n,d in cur.execute("SELECT coalesce(customer,''),send_day FROM ship WHERE "+' AND '.join(where)+' AND send_day IS NOT NULL GROUP BY 1,2',args).fetchall():dates[n].add(d)
-    bins=defaultdict(lambda:[0]*12)
-    for n,u,c in cur.execute("SELECT coalesce(customer,''),least(greatest(cast(ceil(coalesce(weight,0)*2-1e-9) AS INTEGER),1),12),count(*) FROM ship WHERE "+' AND '.join(where)+' GROUP BY 1,2',args).fetchall():bins[n][u-1]=c
+    bins=defaultdict(lambda:[0]*len(bands) if bands else [0]*12)
+    band_sql=('CASE '+ ' '.join('WHEN weight<=%r THEN %d'%(b['hi'],i+1) for i,b in enumerate(bands) if b['hi'] is not None)+' ELSE %d END'%len(bands)) if bands and any(b['hi'] is not None for b in bands) else '1' if bands else 'least(greatest(cast(ceil(coalesce(weight,0)*2-1e-9) AS INTEGER),1),12)'
+    for n,u,c in cur.execute("SELECT coalesce(customer,''),"+band_sql+",count(*) FROM ship WHERE "+' AND '.join(where)+' GROUP BY 1,2',args).fetchall():bins[n][u-1]=c
     return stats,dict(dates),dict(bins)
 
 
-def _summary(data,names,all_view,days,main):
+def _summary(data,names,all_view,days,main,band_count=12):
     stats,dates,bins=data
     names=list(stats) if all_view else names
     result={k:sum(stats.get(n,{}).get(k,0) for n in names) for k in ('n','w','fee','criticalN')}
-    n=result['n'];ds=[sum(bins.get(x,[0]*12)[i] for x in names) for i in range(12)]
+    n=result['n'];ds=[sum(bins.get(x,[0]*band_count)[i] for x in names) for i in range(band_count)]
     result.update(avg=result['fee']/n if n else None,avgW=result['w']/n if n else None,
                   criticalShare=result['criticalN']/n if n else None,mainShare=ds[main]/n if n else None,
                   distribution=[v/n if n else 0 for v in ds],**daily(n,names,dates,days,all_view))
@@ -88,15 +89,17 @@ def attach(wh,cur,version,req,ctx,result,names,all_view):
     result['previous']={'enabled':bool(req.get('comparePrevious')), 'range':pr,'minimum':MIN_PREV}
     if not pr:
         result['history']={'months':[],'delta':None};return
+    bands=result['baseBands'] if scope.get('weightRange') else None
+    band_count=len(bands) if bands else 12
     anchor=pr['end'][:7]; steps=ctx['steps']; mask=rules.exclude_mask(scope['excludeRules'])
     # Cache period aggregates independent of customer selection or simulation.
     def read(sc):
-        key=(version,sc.get('dateBasis'),sc['start'],sc['end'],mask,tuple(sc.get('excludeProvinces') or []),tuple(s['step'] for s in steps))
+        key=(version,sc.get('dateBasis'),sc['start'],sc['end'],mask,tuple(sc.get('excludeProvinces') or []),str(sc.get('weightRange')),tuple(s['step'] for s in steps),tuple((b['lo'],b['hi']) for b in bands or []))
         with _LOCK:
             cache=getattr(wh,'_history_cache',None)
             if cache is None:wh._history_cache=cache=OrderedDict()
             if key not in cache:
-                cache[key]=_rows(cur,sc,steps)
+                cache[key]=_rows(cur,sc,steps,bands)
                 while len(cache)>12:cache.popitem(last=False)
             cache.move_to_end(key)
             return cache[key]
@@ -105,6 +108,9 @@ def attach(wh,cur,version,req,ctx,result,names,all_view):
     month_args = [anchor]
     zw,za=regions.predicate(scope)
     if zw:month_where += ' AND '+' AND '.join(zw);month_args += za
+    from .weight_focus import predicate
+    ww,wa=predicate(scope.get('weightRange'))
+    if ww:month_where+=' AND '+' AND '.join(ww);month_args+=wa
     if not all_view:
         month_where += " AND coalesce(customer,'') IN ("+','.join('?' for _ in names)+')' if names else ' AND FALSE'
         month_args += names
@@ -115,18 +121,18 @@ def attach(wh,cur,version,req,ctx,result,names,all_view):
         a=date.fromisoformat(m+'-01');length=monthrange(a.year,a.month)[1]
         monthly[m]=(read({**scope,'dateBasis':'send','start':str(a),'end':str(a.replace(day=length))}),length)
     nowdata,nowdays=monthly[anchor]
-    prelim=_summary(nowdata,names,all_view,nowdays,0)
-    main=max(range(12),key=lambda i:prelim['distribution'][i])
-    sums={m:{'month':m,**_summary(d,names,all_view,ds,main)} for m,(d,ds) in monthly.items()}
+    prelim=_summary(nowdata,names,all_view,nowdays,0,band_count)
+    main=max(range(band_count),key=lambda i:prelim['distribution'][i])
+    sums={m:{'month':m,**_summary(d,names,all_view,ds,main,band_count)} for m,(d,ds) in monthly.items()}
     visible,hidden=visible_months([sums[m] for m in months],sums[anchor],sums[prev])
     result['history']={'months':visible,'hiddenMonthCount':hidden,'current':sums[anchor],'previous':sums[prev],
-                       'mainBand':{'lo':main*.5,'hi':(main+1)*.5 if main<11 else None},'delta':change(sums[anchor],sums[prev]),'minimum':MIN_PREV}
+                       'bands':[{k:b[k] for k in ('lo','hi','label')} for b in bands] if bands else None,'mainBand':{k:bands[main][k] for k in ('lo','hi')} if bands else {'lo':main*.5,'hi':(main+1)*.5 if main<11 else None},'delta':change(sums[anchor],sums[prev]),'minimum':MIN_PREV}
     if req.get('comparePrevious'):
         pd=read({**scope,'start':pr['previousStart'],'end':pr['previousEnd']})
         prevdays=(date.fromisoformat(pr['previousEnd'])-date.fromisoformat(pr['previousStart'])).days+1
-        ps=_summary(pd,names,all_view,prevdays,main)
+        ps=_summary(pd,names,all_view,prevdays,main,band_count)
         o=result['overview'];current={'n':o['n'],'daily':o['daily'],'avg':o['avgSystem'],'avgW':o['avgW'],'criticalShare':o['critical']['n']/o['n'] if o['n'] else None}
         result['previous'].update(summary=ps,delta=change(current,ps))
         for s in result.get('ranking',[]):
-            p=_summary(pd,[s['name']],False,prevdays,main)
+            p=_summary(pd,[s['name']],False,prevdays,main,band_count)
             s['previous']={'n':p['n'],'delta':change({'n':s['total']['n'],'avg':s['total']['avgSystem']},p)}

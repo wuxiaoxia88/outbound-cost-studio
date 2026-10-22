@@ -64,10 +64,12 @@ class BandWarehouse(unittest.TestCase):
         for level in ('province','city','zone'):
             r=self.call(level=level);self.assertEqual(r['heat']['total']['total']['n'],12);self.assertEqual(r['heat']['total']['total']['fee'],78)
             if level=='zone':self.assertEqual(sum(p['total']['n'] for z in r['heat']['allRows'] for p in z['provinces']),12)
-    def test_single_and_multi_ignore_custom_bands(self):
+    def test_single_and_multi_apply_custom_bands(self):
         for names in (['甲'],['甲','乙']):
             r=self.call(customers=names);base=self.call(customers=names,bands={'mode':'smart'})
-            self.assertEqual(r['bands'],base['bands']);self.assertNotIn('bandMeasure',r)
+            self.assertEqual([b['hi'] for b in r['bands']],[1,1.2,6,10,50,None]);self.assertIn('bandMeasure',r)
+            self.assertEqual(r['overview']['n'],base['overview']['n'])
+            self.assertEqual(sum(c['n'] for c in r['heat']['total']['cells']),r['overview']['n'])
     def test_measurement_not_persisted_and_quote_unchanged(self):
         version=self.wh.version();cfg=copy.deepcopy(self.wh.config())
         r=self.call();reports.sheets(self.wh,{'snapshotId':r['snapshotId'],'modules':['measure','heat'],'bandAdjustments':[-.1]*len(r['bands'])})

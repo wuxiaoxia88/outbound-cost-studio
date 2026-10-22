@@ -1,8 +1,7 @@
-"""Branch-only scenarios on real settlement weights, independent of the 6kg cube.
+"""Weight-band scenarios on the current real-weight scope, independent of quotes.
 
-The existing smart analysis and all price-comparison metrics stay unchanged.
-Only the displayed matrix and this measurement use the requested breakpoints.
-Per-band hypothetical changes never enter persisted billing or quotation data.
+Province subsets and temporary per-ticket adjustments affect measurement only.
+Displayed bands are shared by the matrix and all customer-selection modes.
 """
 import copy
 import math
@@ -114,35 +113,13 @@ def matrix(data, bs, all_n):
 
 
 def attach(cur, ctx, result, req):
-    if result['mode'] != 'all':
-        return
-    spec=specification(req.get('bands'));chosen=provinces(req.get('provinces'))
-    bs=definitions(spec,result['baseBands']);sm=result['simulation']['items'];K=result['simulation']['constants']
+    from . import analysis as a
+    spec=result['bandSpec'];chosen=provinces(req.get('provinces'))
+    bs=result['bands'];sm=result['simulation']['items'];K=result['simulation']['constants']
     addon=(result['aftersales']['per'] or 0) if sm['addon']['on'] else 0
-    # Smart measurement can reuse the exact existing cube sums. Custom edges
-    # must query original weights: a >5.9kg statistical bucket cannot be split.
-    if spec['mode']=='smart':
-        from . import analysis as a
-        ph=simulation.heat(a.heat(ctx['net'],ctx['net'],bs,result['overview']['n'],True,True),ctx['net'],sm,K,addon)
-        data={r['flow']:{i:c for i,c in enumerate(r['cells'])} for r in ph['rows']}
-    else:
-        data=query(cur,ctx,bs,sm,K,addon)
-        for i,b in enumerate(bs):
-            c=aggregate([v[i] for v in data.values() if i in v]);share=c['n']/(result['overview']['n'] or 1)
-            b.update(n=c['n'],share=share,avgW=c['avgW'],cls='main' if share>=ctx['settings']['parameters']['mainShare'] else 'sub' if share>=ctx['settings']['parameters']['secondaryShare'] else 'low')
-        level=result['level'];heat_data=data if level!='city' else query(cur,ctx,bs,sm,K,addon,True)
-        if level=='zone':
-            heat_data={}
-            for p,cols in data.items():
-                zone=regions.zone_of(p,ctx['settings']['regionGroups'])
-                if zone is None:continue
-                dest=heat_data.setdefault(zone,{})
-                for i,c in cols.items():dest[i]=aggregate([dest[i],c]) if i in dest else c
-        result['bands']=bs;result['heat']=matrix(heat_data,bs,result['overview']['n'])
-        if level=='zone':
-            ph=matrix(data,bs,result['overview']['n'])
-            for row in result['heat']['rows']:
-                row['provinces']=[p for p in ph['rows'] if regions.zone_of(p['flow'],ctx['settings']['regionGroups'])==row['flow']]
+    cb=ctx['net'] if result['mode']=='all' else a.combine(ctx['cubes'],result['customers'])
+    ph=simulation.heat(a.heat(cb,ctx['net'],bs,result['overview']['n'],True,result['mode']=='all'),cb,sm,K,addon)
+    data={r['flow']:{i:c for i,c in enumerate(r['cells'])} for r in ph['rows']}
     selected=sorted(p for p in data if chosen is None or p in chosen)
     cells=[aggregate([data[p][i] for p in selected if i in data[p]]) for i in range(len(bs))]
     total=aggregate(cells)
@@ -172,17 +149,25 @@ def cell(cur, wh, ctx, req, version):
     from . import analysis as a
     band=req.get('band') or {};lo=rules.finite(band.get('lo',0),'重量下限')
     hi=rules.finite(band['hi'],'重量上限') if band.get('hi') is not None else None
-    if lo<0 or lo>50 or (hi is not None and (hi<=lo or hi>50)):
+    if lo<0 or lo>10000 or (hi is not None and (hi<=lo or hi>10000)):
         raise ValueError('重量范围不正确')
     flows=req.get('flows',[req.get('flow')]);level=a.level_of(req)
-    if level=='zone' or not isinstance(flows,list) or not flows or any(not isinstance(x,str) for x in flows):
+    if not isinstance(flows,list) or not flows or any(not isinstance(x,str) for x in flows):
         raise ValueError('请展开区域后选择有效省份或城市')
+    if level=='zone':
+        flows=[p for p in ctx['net'] if (regions.zone_of(p,ctx['settings']['regionGroups']) or '未分组') in flows]
+        if not flows:raise ValueError('此区域没有可查看的运单')
+        level='province'
     sm=simulation.state(wh,req,cur);K=simulation.constants(ctx,sm)
-    ret=simulation.returns(ctx,list(ctx['returns']),sm);addon=(ret['per'] or 0) if sm['addon']['on'] else 0
+    names,all_view=a.selection(req,ctx)
+    ret=simulation.returns(ctx,list(ctx['returns']) if all_view else names,sm);addon=(ret['per'] or 0) if sm['addon']['on'] else 0
     flow="coalesce(province,'')"+("||'/'||coalesce(city,'')" if level=='city' else '')
     cond=flow+' IN ('+','.join('?' for _ in flows)+') AND weight>?'
     params=flows+[lo]
     if hi is not None:cond+=' AND weight<=?';params.append(hi)
+    if not all_view:
+        cond+=" AND coalesce(customer,'') IN ("+','.join('?' for _ in names)+')' if names else ' AND FALSE'
+        params+=names
     data=query(cur,ctx,[{'hi':None}],sm,K,addon,level=='city',cond,params)
     t=aggregate([cols[0] for cols in data.values()]);cities=[]
     if level=='province':
@@ -194,8 +179,15 @@ def cell(cur, wh, ctx, req, version):
     rows=cur.execute(sql+' SELECT id,waybill,customer,province,city,send_day,day,weight,fee,coalesce(fee,0)+('+delta+'),dispatch,transit,waybill_fee,0,('+delta+'),flags,subsidy FROM s WHERE '+cond+' ORDER BY id LIMIT ? OFFSET ?',args+params+[limit,(page-1)*limit]).fetchall()
     keys=('id','waybill','customer','province','city','sendDay','handoverDay','weight','system','actual','dispatch','transit','waybillFee','subsidy','adjustment','flags','subsidyType')
     rows=[{k:float(v) if isinstance(v,Decimal) else v.isoformat() if hasattr(v,'isoformat') else v for k,v in zip(keys,row)} for row in rows]
-    ref={'n':t['n'],'coveredN':t['n'],'avg':t['avgSystem'],'system':t['avgSystem'],**{k:t[k]/t['n'] if t['n'] else None for k in ('disp','tran','mf')}}
-    return {'version':version,'scope':ctx['settings']['scope'],'level':level,'flows':flows,'band':{'lo':lo,'hi':hi},'total':t,'ref':ref,'gap':0 if t['n'] else None,
-            'simulationLines':[{'name':'当前已开模拟项合计','total':t['simulation'],'per':t['simulation']/t['n'] if t['n'] else None}] if any(x['on'] for x in sm.values()) else [],
+    cubes,net=a.level_cubes(ctx,cur,level,names,all_view);cb=net if all_view else a.combine(cubes,names)
+    units=range(round(lo*20)+1,round(hi*20)+1 if hi is not None else max((q for cp in net.values() for q in cp),default=0)+1)
+    refs=[a.reference(cb.get(p,{}),net.get(p,{}),units) for p in flows];covered=sum(x['coveredN'] for x in refs)
+    ref={'n':sum(x['n'] for x in refs),'coveredN':covered,**{k:sum((x.get(k) or 0)*x['coveredN'] for x in refs)/covered if covered else None for k in ('avg','system','disp','tran','mf')}}
+    if cities:
+        cc,cn=a.level_cubes(ctx,cur,'city',names,all_view);own=cn if all_view else a.combine(cc,names)
+        for city in cities:city['ref']=a.reference(own.get(city['flow'],{}),cn.get(city['flow'],{}),units)
+    eff=simulation.effects({p:cb.get(p,{}) for p in flows},sm,K,addon,units)
+    return {'version':version,'scope':ctx['settings']['scope'],'level':level,'flows':flows,'band':{'lo':lo,'hi':hi},'total':t,'ref':ref,'gap':t['avgSystem']-ref['system'] if t['n'] and ref['system'] is not None else None,
+            'simulationLines':[{'key':k,'name':simulation.LABELS[k],'total':eff[k],'per':eff[k]/t['n'] if t['n'] else None} for k in sm if sm[k]['on'] and k!='service'],
             'cities':cities,'rows':rows,'page':page,'pageSize':limit,'totalRows':t['n'],
-            'quoteScope':{'customers':'all','flows':flows,'band':{'lo':lo,'hi':hi},**ctx['settings']['scope']}}
+            'quoteScope':{'customers':'all' if all_view else names,'flows':flows,'band':{'lo':lo,'hi':hi},**ctx['settings']['scope']}}

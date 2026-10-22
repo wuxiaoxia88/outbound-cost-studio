@@ -202,6 +202,9 @@ class Warehouse:
         out.update(cfg or {})
         from .band_measure import schemes
         out['bandSchemes'] = schemes(out.get('bandSchemes'))
+        if isinstance(out.get('costUnitLine'),bool):raise ValueError('按公斤分界须为数字')
+        out['costUnitLine']=rules.finite(out.get('costUnitLine',3),'按公斤分界')
+        if not 0.1<=out['costUnitLine']<=100 or abs(out['costUnitLine']*10-round(out['costUnitLine']*10))>1e-8:raise ValueError('按公斤分界须为0.1–100kg的0.1刻度')
         out['bands'] = rules.bands(out['bands'])
         out['bandPresets'] = [{'name': str(p['name']).strip(), 'bands': rules.bands(p['bands'])} for p in out.get('bandPresets') or [] if str(p.get('name', '')).strip()]
         out['subsidyPolicies'] = rules.policies(out['subsidyPolicies'])
