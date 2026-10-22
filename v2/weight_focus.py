@@ -303,7 +303,7 @@ def heavy(cur,ctx,req,bs,names,all_view,level):
 
 
 def breakdown(wh,req):
-    from . import analysis as a
+    from . import analysis as a, simulation
     with wh.snapshot() as (cur,version):
         ctx=a.context(wh,req,cur,version);names,all_view=a.selection(req,ctx);level=a.level_of(req)
         b=req.get('band') or {};r=validate({'min':b.get('lo',0),'max':b.get('hi')})
@@ -321,7 +321,23 @@ def breakdown(wh,req):
             out=estimate(v,r['min'])
             if v['n']>=20 and out['fit'] is None and can_wide:out=estimate(v,r['min'],read(wide,n))
             return out
-        return {'version':version,'flows':flows,'band':b,'cost':with_fit(own,None if all_view else names),'network':with_fit(net,None),'singleCustomer':not all_view,'fallbackRange':wide['settings']['scope']['weightRange'],'basis':'正常件账单费用；返利单列；未含模拟；税口径沿用原账单'}
+        # Use the same parent-scope simulation rates and customer allocation as
+        # the matrix. Only the selected cell's tickets contribute to this total.
+        sm=simulation.state(wh,req,cur);K=simulation.constants(ctx,sm)
+        ret=simulation.returns(ctx,list(ctx['returns']) if all_view else names,sm)
+        addon=(ret['per'] or 0) if sm['addon']['on'] else 0
+        cubes,network=a.level_cubes(ctx,cur,'province' if level=='zone' else level,names,all_view)
+        cb=network if all_view else a.combine(cubes,names)
+        if level=='zone':
+            from . import regions
+            cell_flows=[p for p in cb if (regions.zone_of(p,ctx['settings']['regionGroups']) or '未分组') in flows]
+        else:cell_flows=flows
+        cb={p:cb[p] for p in cell_flows if p in cb}
+        upper=max((q for cp in cb.values() for q in cp),default=0) if math.isinf(hi) else round(hi*20)
+        amount=simulation.total_effect(cb,sm,K,addon,range(round(lo*20)+1,upper+1))
+        sim={'count':sum(x['on'] for x in sm.values()),'total':amount,
+             'perTicket':amount/own['n'] if own['n'] else None,'perKg':amount/own['w'] if own['w'] else None}
+        return {'version':version,'flows':flows,'band':b,'cost':with_fit(own,None if all_view else names),'network':with_fit(net,None),'simulation':sim,'singleCustomer':not all_view,'fallbackRange':wide['settings']['scope']['weightRange'],'basis':'正常件账单分项及拟合未含模拟；实际合计另加成本模拟；返利单列；税口径沿用原账单'}
 
 
 def export_sheets(r,req):

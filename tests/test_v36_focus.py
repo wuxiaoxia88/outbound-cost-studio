@@ -94,6 +94,32 @@ class FocusWarehouse(unittest.TestCase):
         self.assertEqual(r['overview']['activeDays'],1)
         self.assertAlmostEqual(r['rangeShare']['networkN'],86)
         self.assertIsNotNone(r['overview']['eqPerKg'])
+    def test_bubble_simulation_matches_matrix_across_scopes(self):
+        sm=simulation.validate()
+        for k in ('operation','subsidy','custom','heavy','addon','service'):sm[k]['on']=True
+        for level in ('province','city','zone'):
+            for customers in ('all',['甲'],['甲','乙']):
+                req={**self.req,'simulation':sm,'level':level,'customers':customers,'bands':{'mode':'custom','breakpoints':[5,8]}}
+                result=a.analysis(self.wh,req)
+                for row in result['heat']['allRows']:
+                    for band,c in zip(result['bands'],row['cells']):
+                        if not c['n']:continue
+                        with self.subTest(level=level,customers=customers,flow=row['flow'],band=band['label']):
+                            d=f.breakdown(self.wh,{**req,'flow':row['flow'],'band':{'lo':band['lo'],'hi':band['hi']}})
+                            cost,sim=d['cost'],d['simulation']
+                            self.assertEqual(sim['count'],6)
+                            self.assertEqual(cost['n'],c['n'])
+                            self.assertAlmostEqual(cost['avg']+sim['perTicket'],c['avg'],places=9)
+                            self.assertAlmostEqual(cost['perKg']+sim['perKg'],c['perKg'],places=9)
+                            self.assertAlmostEqual(sim['total'],c['fee']-c['system'],places=9)
+    def test_bubble_simulation_off_and_bill_reference_unchanged(self):
+        req={**self.req,'customers':['甲'],'flow':'广东省','band':{'lo':4,'hi':8}}
+        off=f.breakdown(self.wh,{**req,'simulation':simulation.validate()})
+        self.assertEqual(off['simulation'],{'count':0,'total':0,'perTicket':0,'perKg':0})
+        sm=simulation.validate();sm['operation'].update(on=True,v=.35)
+        on=f.breakdown(self.wh,{**req,'simulation':sm})
+        self.assertAlmostEqual(on['simulation']['perTicket'],.35)
+        self.assertEqual(on['cost'],off['cost']);self.assertEqual(on['network'],off['network'])
     def test_empty_range(self):
         r=self.call(weightRange={'min':100,'max':110});self.assertEqual(r['overview']['n'],0)
         self.assertEqual(r['heavyCost']['total']['total']['n'],0)
