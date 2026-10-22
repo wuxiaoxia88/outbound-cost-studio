@@ -99,14 +99,14 @@
 }
 
 /* network band-measure panel */
-.band-ctl{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
+.band-ctl{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .band-custom{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.band-custom label{font-size:12px;color:var(--ink3)}.band-custom .search{flex:1 1 220px;max-width:360px;border-style:solid}
 .band-custom .err{color:var(--r2);font-size:12px;flex-basis:100%}
 .bprov summary{cursor:pointer;font-size:13px;color:var(--ink2);display:flex;gap:8px;align-items:center}
 .bprov[open] summary{margin-bottom:8px}
 .bprov-g{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}.bprov-g>.linkbtn{min-width:44px;font-weight:600}
 table.bandt input.badj{width:72px;border:1px solid var(--line);border-radius:6px;padding:4px 6px;text-align:right;background:var(--panel)}
-@media screen and (max-width:640px){table.bandt{font-size:12px}table.bandt input.badj{width:56px;font-size:15px}.band-ctl .seg button{flex:1 1 30%}}
+@media screen and (max-width:640px){.band-ctl{flex-direction:column;align-items:stretch}table.bandt{font-size:12px}table.bandt input.badj{width:56px;font-size:15px}.band-ctl .seg button{flex:1 1 30%}}
 
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .sheet,.sheet.land{max-width:none;flex:none}.sheets{width:max-content;min-width:0;margin-inline:auto}
@@ -203,4 +203,39 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
  #app .focus-heat.many-bands .bandh .bl{font-size:8px;writing-mode:vertical-rl;white-space:nowrap}
  #app .focus-heat.many-bands .bandh .cls{font-size:7px}
  #app .focus-heat.many-bands .bact button{font-size:8px}
+}
+
+/* v3.6.1: compact band controls; plain inputs never inherit search flex height. */
+.focus-controls .band-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%;min-width:0}
+.focus-controls .band-saved{position:relative;margin-left:auto;flex:none}
+.focus-controls .band-saved>.btn{white-space:nowrap}
+.focus-controls .band-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:25;min-width:180px;max-width:min(300px,80vw);padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:7px;box-shadow:0 8px 24px #0003}
+.focus-controls .band-menu[hidden],.focus-controls .band-save[hidden]{display:none}
+.focus-controls .band-menu button{display:block;width:100%;border:0;border-radius:4px;background:transparent;color:var(--ink);text-align:left;padding:7px 10px;font:inherit;overflow-wrap:anywhere;cursor:pointer}
+.focus-controls .band-menu button:hover,.focus-controls .band-menu button:focus-visible{background:var(--line2)}
+.focus-controls .band-menu small{display:block;color:var(--ink3);font-size:10px}
+.focus-controls .band-custom{width:100%;min-width:0;gap:8px}
+.focus-controls .band-input{box-sizing:border-box;border:1px solid var(--line);border-radius:7px;padding:6px 10px;background:var(--panel);color:var(--ink);font:inherit;font-size:12px;flex:0 1 120px;width:120px;min-width:0;height:32px;color-scheme:light dark}
+.focus-controls .band-points{flex:0 1 250px;width:250px}
+.focus-controls .band-save{display:flex;align-items:center;gap:8px;margin-left:auto}
+.focus-controls .band-save .btn,.focus-controls .band-custom>.btn{white-space:nowrap;flex:none}
+.focus-controls .err:empty{display:none}
+.focus-heat .heat thead th:not(.rowh){text-align:right;padding-right:8px}
+.focus-heat .bandh{align-items:flex-end;text-align:right}
+.focus-heat .bandh .cls{align-self:flex-end}
+.focus-heat .bact{justify-content:flex-end;align-items:flex-end}
+@media screen and (max-width:640px){
+ #app .focus-controls .band-top{flex-wrap:nowrap;align-items:flex-start;gap:6px}
+ #app .focus-controls .band-top>.seg{flex:1;min-width:0;flex-wrap:nowrap;overflow-x:auto}
+ #app .focus-controls .band-top .seg button{flex:1 0 auto;padding:4px 3px;font-size:10px;white-space:nowrap}
+ .focus-controls .band-saved>.btn{padding:4px 6px;font-size:10px;min-height:28px}
+ .focus-controls .band-custom{gap:5px;flex-wrap:wrap}
+ .focus-controls .band-custom>label{display:none}
+ .focus-controls .band-input{height:30px;padding:5px 6px;font-size:11px}
+ .focus-controls .band-points{flex:1 1 70px;width:70px}
+ .focus-controls .band-save{gap:5px;margin-left:0}
+ .focus-controls .band-save .band-input{flex:none;width:70px}
+ .focus-controls .band-custom .btn{padding:5px 6px;font-size:10px;min-height:30px}
+ .focus-heat .heat thead th:not(.rowh){padding-right:1px}
+ #app .focus-heat .bandh,#app .focus-heat .bact{align-items:flex-end}
 }

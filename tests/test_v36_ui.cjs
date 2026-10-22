@@ -39,3 +39,16 @@ test('bubble totals reconcile enabled cost simulations in ticket and kg modes',(
     assert.doesNotMatch(html(),/NaN|undefined/);
   }
 });
+
+test('saved custom points are available only after the exact draft is applied',()=>{
+  const {ctx}=focusRenderContext();
+  ctx.st.result={bandSpec:{mode:'custom',breakpoints:[3.5,4,5]}};
+  vm.runInContext("st.weightRange={min:3,max:8};focusState.bandMode='custom';focusState.text='5, 3.5, 4';",ctx);
+  assert.equal(JSON.stringify(vm.runInContext('appliedCustomPoints()',ctx)),'[3.5,4,5]');
+  for(const draft of ['3.5,4,6','3,4,5','bad']){
+    vm.runInContext(`focusState.text=${JSON.stringify(draft)}`,ctx);assert.equal(vm.runInContext('appliedCustomPoints()',ctx),null);
+  }
+  vm.runInContext("focusState.text='3.5,4,5';st.pending=true;",ctx);assert.equal(vm.runInContext('appliedCustomPoints()',ctx),null);
+  vm.runInContext("st.pending=false;focusState.bandMode='smart';",ctx);assert.equal(vm.runInContext('appliedCustomPoints()',ctx),null);
+  vm.runInContext("focusState.bandMode='custom';st.result.bandSpec.mode='equal';",ctx);assert.equal(vm.runInContext('appliedCustomPoints()',ctx),null);
+});
