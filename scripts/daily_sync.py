@@ -34,6 +34,11 @@ except ZoneInfoNotFoundError: SHANGHAI = dt.timezone(dt.timedelta(hours=8), 'Asi
 EXPECTED = json.loads(Path(__file__).with_name('outbound_columns.json').read_text())
 
 
+# 下载后平台再查多出的后补件：不超过 50 票且不超过下载行数的 0.1% 时照常导入，下次复核补齐。
+LATE_MAX = 50
+LATE_RATIO = Decimal('0.001')
+
+
 class SyncError(Exception): pass
 class UncertainExport(SyncError): pass
 
@@ -407,8 +412,11 @@ def process_day(day, record, save, zto, cost, group, raw_root, resume=None, down
     bill_count,bill_fee=bill_summary(zto,day)
     record.update(billCount=bill_count,billTotalFee=str(bill_fee),feeGap=str(Decimal(record['fileTotalFee'])-bill_fee))
     save(record)
-    if record['rows'] != record['unique'] or record['rows'] != bill_count or record['rows'] != record.get('expectedBillCount',record['rows']) or record['emptyWaybills'] or record['outsideWindow']:
+    late=bill_count-record['rows']
+    if record['rows'] != record['unique'] or record['rows'] != record.get('expectedBillCount',record['rows']) or record['emptyWaybills'] or record['outsideWindow'] or not late_allowed(record['rows'],late):
         raise SyncError('行数、唯一运单数、账单票数或业务日窗口不一致，未导入')
+    if late: record['lateAdded']=late
+    else: record.pop('lateAdded',None)
     record['status']='validated'; save(record)
     jid = cost.upload(target,group); record.update(jobId=jid,status='importing'); save(record)
     deadline = time.monotonic()+3600
@@ -424,6 +432,28 @@ def process_day(day, record, save, zto, cost, group, raw_root, resume=None, down
     record.update(status='done',new=max(0,stats['new']-stats.get('replaced',0)),replaced=stats.get('replaced',0),duplicate=stats['duplicate'])
     save(record)
     return record
+
+
+def late_allowed(rows, late):
+    """后补件只允许增加，且同时满足票数和比例上限。"""
+    return late==0 or 0<late<=LATE_MAX and Decimal(late)<=Decimal(rows)*LATE_RATIO
+
+
+def last_done(journal, day):
+    r = journal.con.execute("SELECT payload FROM days WHERE day=? AND status='done' ORDER BY updated DESC LIMIT 1", [day]).fetchone()
+    return json.loads(r[0]) if r else None
+
+
+def audit_days(journal, zto, start, days):
+    """复核窗口之前的日期只查票数；与上次完成导入的票数不同才重新同步。没有完成记录的日期不自动导入。"""
+    found = []
+    for offset in range(days, 0, -1):
+        day = start-dt.timedelta(days=offset); done = last_done(journal, day)
+        if not done or done.get('rows') is None: continue
+        try: n,_ = bill_summary(zto, day)
+        except SyncError: continue
+        if n != done['rows']: found.append(day)
+    return found
 
 
 def sync_range(args, today=None):
@@ -454,13 +484,18 @@ def run(args):
         journal=Journal(home); rid=uuid.uuid4().hex; journal.start(rid)
         group=None; started=time.monotonic(); records=[]; failed=False
         try:
-            group=cost.call('/api/v2/batches/start',{'name':f'自动同步 {start}…{end}','conflictRule':'replace','source':'automatic'})['id']
-            for offset in range((end-start).days+1):
-                day=start+dt.timedelta(days=offset); t=time.monotonic(); record=journal.previous(day) or {}
+            audit=audit_days(journal,zto,start,getattr(args,'audit_days',0) or 0) if not args.start else []
+            days=audit+[start+dt.timedelta(days=offset) for offset in range((end-start).days+1)]
+            group=cost.call('/api/v2/batches/start',{'name':f'自动同步 {days[0]}…{end}','conflictRule':'replace','source':'automatic'})['id']
+            for index,day in enumerate(days):
+                t=time.monotonic(); record=journal.previous(day) or {}
                 # 完成过的日期需重新导出，才能发现后续补录/改价。
                 if record.get('status')=='done': record={}
+                # 原任务已下载并核对过却不一致（多为后补超限）：旧文件不会再变，自动另建导出，保留旧记录。
+                elif record.get('status')=='failed' and record.get('taskId') and record.get('rows') is not None and day not in resumes:
+                    record={'supersedes':{k:record[k] for k in ('exportRunId','createStarted','expectedBillCount','associationVersion','taskId','status','rows','billCount') if k in record}}
                 try:
-                    if day in restarts and record:
+                    if day in restarts and record and 'supersedes' not in record:
                         if record.get('status')=='importing':raise SyncError('原导入仍待核对，不能重新创建导出任务')
                         record={'supersedes':{k:record[k] for k in ('exportRunId','jobName','fileName','createStarted','expectedBillCount','associationVersion','taskId','status') if k in record}}
                     process_day(day,record,lambda r:journal.save(rid,day,r),zto,cost,group,raw_root,resumes.get(day),args.export_root,run_id=rid)
@@ -470,8 +505,8 @@ def run(args):
                 record.update(day=str(day),elapsed=round(time.monotonic()-t,2)); journal.save(rid,day,record); records.append(record)
                 if record['status']!='done':
                     # 上一天没有完整结束，不创建下一天的任务；不覆盖后续日期原有接续记录。
-                    for rest in range(offset+1,(end-start).days+1):
-                        records.append({'day':str(start+dt.timedelta(days=rest)),'status':'skipped','error':'上一日未完成，本日未创建导出'})
+                    for rest in days[index+1:]:
+                        records.append({'day':str(rest),'status':'skipped','error':'上一日未完成，本日未创建导出'})
                     break
             cost.call('/api/v2/batches/finish',{'id':group,'partial':failed})
         except Exception:
@@ -484,6 +519,7 @@ def run(args):
             for r in records:
                 if r['status']=='done':
                     gap=Decimal(r['feeGap']); p=f"{r['day'][5:]}：{r['rows']:,} 票 ✓ 票数对账一致；新增 {r['new']:,}、替换 {r['replaced']:,}、重复 {r['duplicate']:,}"
+                    if r.get('lateAdded'): p=p.replace('✓ 票数对账一致',f"✓ 票数对账：平台后补 {r['lateAdded']} 票，下次复核补齐")
                     if gap: p+=f'；账单金额差额 {gap} 元'
                     if r['addedColumns'] or r['missingColumns']: p+='；字段有变化'
                 else: p=f"{r['day'][5:]}：失败，{r.get('error','待核查')}"
@@ -505,6 +541,7 @@ def main():
     sub=parser.add_subparsers(dest='command',required=True)
     go=sub.add_parser('run'); go.add_argument('--from',dest='start'); go.add_argument('--to',dest='end')
     go.add_argument('--recheck-days',type=int,default=None,help='默认4天，周日7天；显式数值优先')
+    go.add_argument('--audit-days',type=int,default=30,help='复核窗口之前再查多少天票数，有变化才重新同步；0 关闭；指定 --from 时不巡检')
     go.add_argument('--resume',nargs=3,action='append',default=[],metavar=('DAY','TASK_ID','FILE'),help='核实原任务后接续已有文件，不重复创建导出')
     go.add_argument('--restart-export',action='append',default=[],metavar='DAY',help='人工确认旧任务不再使用后，对指定日期另建导出；旧日志保留')
     status=sub.add_parser('status');status.add_argument('--days',type=int,default=7)

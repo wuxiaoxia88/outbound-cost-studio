@@ -1,0 +1,91 @@
+"""后补件容差、失败日自动重建、票数巡检的合成测试；不访问真实平台或正式库。"""
+import datetime as dt
+from decimal import Decimal
+import io
+import json
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from server import workbook
+from scripts import daily_sync as sync
+from test_v2_engine import H, row
+
+
+class LateAdded(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name);self.day=dt.date(2026,10,15)
+    def tearDown(self):self.tmp.cleanup()
+
+    def test_allowance_rule(self):
+        self.assertTrue(sync.late_allowed(100000,0))
+        self.assertTrue(sync.late_allowed(100000,50))
+        self.assertFalse(sync.late_allowed(100000,51))
+        self.assertTrue(sync.late_allowed(20000,20))
+        self.assertFalse(sync.late_allowed(20000,21))     # 超过 0.1%
+        self.assertFalse(sync.late_allowed(100000,-1))    # 平台减少不放行
+        self.assertFalse(sync.late_allowed(2,1))
+
+    def _process(self,rows,expected,after):
+        source=self.root/'src.xlsx'
+        source.write_bytes(workbook(H,[row(f'test-{i}',2,hand='2026-10-15 13:00:00') for i in range(rows)]))
+        zto=Mock();zto.call.return_value={'data':{'billCount':after,'totalFee':rows*2}}
+        cost=Mock();cost.upload.return_value='job'
+        cost.call.return_value={'state':'done','stats':{'new':rows,'duplicate':0}}
+        record={'expectedBillCount':expected}
+        sync.process_day(self.day,record,lambda r:None,zto,cost,'g',self.root/'archive',('test-task',str(source)),self.root)
+        return record,cost
+
+    def test_small_late_addition_imports_and_marks(self):
+        with patch.object(sync,'LATE_RATIO',Decimal('0.5')),patch.object(sync.time,'sleep'):
+            record,cost=self._process(4,4,5)
+        self.assertEqual(record['status'],'done');self.assertEqual(record['lateAdded'],1);cost.upload.assert_called_once()
+
+    def test_exceeding_or_mismatched_counts_still_fail(self):
+        with patch.object(sync,'LATE_RATIO',Decimal('0.5')):
+            with self.assertRaisesRegex(sync.SyncError,'不一致'):self._process(4,4,7)   # 超比例
+            with self.assertRaisesRegex(sync.SyncError,'不一致'):self._process(4,4,3)   # 平台减少
+            with self.assertRaisesRegex(sync.SyncError,'不一致'):self._process(4,5,5)   # 文件少于创建前票数
+
+    def _args(self,**kw):
+        key=self.root/'key.json';key.write_text(json.dumps({'apiKey':'synthetic-key'}))
+        base=dict(home=str(self.root/'sync'),raw_root=str(self.root/'raw'),start=None,end=None,recheck_days=1,resume=[],
+                  restart_export=[],audit_days=0,key_file=str(key),zto_url='http://127.0.0.1:9800',cost_url='http://127.0.0.1:8888',export_root=str(self.root))
+        base.update(kw);return SimpleNamespace(**base)
+
+    def _cost(self):
+        cost=Mock();cost.headers={}
+        cost.call.side_effect=lambda p,*a,**k:{'/api/health':{'ok':True,'version':'3.6.2'},'/api/bootstrap':{'token':'t'},'/api/v2/batches/start':{'id':'g'},'/api/v2/batches/finish':{}}[p]
+        return cost
+
+    def test_failed_after_download_restarts_export_automatically(self):
+        journal=sync.Journal(self.root/'sync');journal.start('old')
+        journal.save('old',self.day,{'status':'failed','taskId':'old-task','rows':100,'billCount':101,'createStarted':'x','expectedBillCount':100})
+        journal.finish('old','failed','x');journal.close()
+        seen=[]
+        def fake(day,record,*a,**k):
+            seen.append(dict(record));record.update(status='done',rows=1,new=1,replaced=0,duplicate=0,feeGap='0',addedColumns=[],missingColumns=[])
+        with patch.object(sync,'HTTP',side_effect=[Mock(),self._cost()]),patch.object(sync,'process_day',side_effect=fake):
+            with redirect_stdout(io.StringIO()):self.assertEqual(sync.run(self._args(start=str(self.day),end=str(self.day))),0)
+        self.assertEqual(seen[0],{'supersedes':{'createStarted':'x','expectedBillCount':100,'taskId':'old-task','status':'failed','rows':100,'billCount':101}})
+
+    def test_audit_adds_only_changed_done_days_before_window(self):
+        today=dt.datetime.now(sync.SHANGHAI).date();end=today-dt.timedelta(days=1)
+        changed,same,never=end-dt.timedelta(days=3),end-dt.timedelta(days=2),end-dt.timedelta(days=1)
+        journal=sync.Journal(self.root/'sync');journal.start('old')
+        for d,n in ((changed,10),(same,20)):journal.save('old',d,{'status':'done','rows':n})
+        journal.save('old',never,{'status':'failed'});journal.finish('old','done','x');journal.close()
+        zto=Mock();counts={changed:12,same:20,never:5}
+        zto.call.side_effect=lambda path,body,**k:{'data':{'billCount':counts.get(dt.date.fromisoformat(body['startTime'][:10]),1),'totalFee':1}}
+        processed=[]
+        def fake(day,record,*a,**k):
+            processed.append(day);record.update(status='done',rows=1,new=0,replaced=0,duplicate=1,feeGap='0',addedColumns=[],missingColumns=[])
+        with patch.object(sync,'HTTP',side_effect=[zto,self._cost()]),patch.object(sync,'process_day',side_effect=fake):
+            with redirect_stdout(io.StringIO()):self.assertEqual(sync.run(self._args(audit_days=5)),0)
+        self.assertEqual(processed,[changed,end])
+
+
+if __name__=='__main__':unittest.main()
