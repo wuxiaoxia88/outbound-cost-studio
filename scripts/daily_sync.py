@@ -37,6 +37,8 @@ EXPECTED = json.loads(Path(__file__).with_name('outbound_columns.json').read_tex
 # 下载后平台再查多出的后补件：不超过 50 票且不超过下载行数的 0.1% 时照常导入，下次复核补齐。
 LATE_MAX = 50
 LATE_RATIO = Decimal('0.001')
+# 巡检：平台账单金额与上次完成导入时相差达到该值（元）即重新同步。
+AUDIT_FEE = Decimal('50')
 
 
 class SyncError(Exception): pass
@@ -444,16 +446,21 @@ def last_done(journal, day):
     return json.loads(r[0]) if r else None
 
 
-def audit_days(journal, zto, start, days):
-    """复核窗口之前的日期只查票数；与上次完成导入的票数不同才重新同步。没有完成记录的日期不自动导入。"""
+def audit_days(journal, zto, start, days, limit=10):
+    """复核窗口之前的日期只查票数和账单金额；与上次完成导入相比票数不同或金额变化达到 AUDIT_FEE 才重新同步。
+    没有完成记录的日期不自动导入。每轮最多 limit 天：票数不同优先，其次金额变化大的；返回 [(日期, 说明)]，按日期排序。"""
     found = []
     for offset in range(days, 0, -1):
         day = start-dt.timedelta(days=offset); done = last_done(journal, day)
         if not done or done.get('rows') is None: continue
-        try: n,_ = bill_summary(zto, day)
+        try: n,fee = bill_summary(zto, day)
         except SyncError: continue
-        if n != done['rows']: found.append(day)
-    return found
+        try: drift = fee-Decimal(str(done['billTotalFee'])) if done.get('billTotalFee') is not None else Decimal(0)
+        except InvalidOperation: drift = Decimal(0)
+        if n != done['rows']: found.append((0, -abs(drift), day, f'票数{n-done["rows"]:+d}'))
+        elif abs(drift) >= AUDIT_FEE: found.append((1, -abs(drift), day, f'金额{drift:+.2f}元'))
+    picked = sorted(found)[:max(0, limit)]
+    return sorted((day, note) for _,_,day,note in picked)
 
 
 def sync_range(args, today=None):
@@ -484,8 +491,8 @@ def run(args):
         journal=Journal(home); rid=uuid.uuid4().hex; journal.start(rid)
         group=None; started=time.monotonic(); records=[]; failed=False
         try:
-            audit=audit_days(journal,zto,start,getattr(args,'audit_days',0) or 0) if not args.start else []
-            days=audit+[start+dt.timedelta(days=offset) for offset in range((end-start).days+1)]
+            audit=audit_days(journal,zto,start,getattr(args,'audit_days',0) or 0,getattr(args,'audit_max',10)) if not args.start else []
+            days=[d for d,_ in audit]+[start+dt.timedelta(days=offset) for offset in range((end-start).days+1)]
             group=cost.call('/api/v2/batches/start',{'name':f'自动同步 {days[0]}…{end}','conflictRule':'replace','source':'automatic'})['id']
             for index,day in enumerate(days):
                 t=time.monotonic(); record=journal.previous(day) or {}
@@ -525,6 +532,7 @@ def run(args):
                 else: p=f"{r['day'][5:]}：失败，{r.get('error','待核查')}"
                 pieces.append(p)
             elapsed=int(time.monotonic()-started)
+            if audit: pieces.insert(0,'巡检重同步 '+'、'.join(f'{d.strftime("%m-%d")}（{note}）' for d,note in audit))
             summary='出港同步 '+('；'.join(pieces) or '未完成，请检查成本服务')+f'；用时 {elapsed//60} 分 {elapsed%60} 秒'+('；本轮有失败' if failed else '')
             journal.finish(rid,'failed' if failed else 'done',summary); journal.close()
         print(summary); return int(failed)
@@ -541,7 +549,8 @@ def main():
     sub=parser.add_subparsers(dest='command',required=True)
     go=sub.add_parser('run'); go.add_argument('--from',dest='start'); go.add_argument('--to',dest='end')
     go.add_argument('--recheck-days',type=int,default=None,help='默认4天，周日7天；显式数值优先')
-    go.add_argument('--audit-days',type=int,default=30,help='复核窗口之前再查多少天票数，有变化才重新同步；0 关闭；指定 --from 时不巡检')
+    go.add_argument('--audit-days',type=int,default=30,help='复核窗口之前再查多少天票数与账单金额，有变化才重新同步；0 关闭；指定 --from 时不巡检')
+    go.add_argument('--audit-max',type=int,default=10,help='每轮巡检最多重新同步的天数，票数不同优先、金额变化大的其次')
     go.add_argument('--resume',nargs=3,action='append',default=[],metavar=('DAY','TASK_ID','FILE'),help='核实原任务后接续已有文件，不重复创建导出')
     go.add_argument('--restart-export',action='append',default=[],metavar='DAY',help='人工确认旧任务不再使用后，对指定日期另建导出；旧日志保留')
     status=sub.add_parser('status');status.add_argument('--days',type=int,default=7)

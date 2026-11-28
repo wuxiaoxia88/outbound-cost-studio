@@ -76,7 +76,7 @@ class LateAdded(unittest.TestCase):
         today=dt.datetime.now(sync.SHANGHAI).date();end=today-dt.timedelta(days=1)
         changed,same,never=end-dt.timedelta(days=3),end-dt.timedelta(days=2),end-dt.timedelta(days=1)
         journal=sync.Journal(self.root/'sync');journal.start('old')
-        for d,n in ((changed,10),(same,20)):journal.save('old',d,{'status':'done','rows':n})
+        for d,n in ((changed,10),(same,20)):journal.save('old',d,{'status':'done','rows':n,'billTotalFee':'1'})
         journal.save('old',never,{'status':'failed'});journal.finish('old','done','x');journal.close()
         zto=Mock();counts={changed:12,same:20,never:5}
         zto.call.side_effect=lambda path,body,**k:{'data':{'billCount':counts.get(dt.date.fromisoformat(body['startTime'][:10]),1),'totalFee':1}}
@@ -86,6 +86,23 @@ class LateAdded(unittest.TestCase):
         with patch.object(sync,'HTTP',side_effect=[zto,self._cost()]),patch.object(sync,'process_day',side_effect=fake):
             with redirect_stdout(io.StringIO()):self.assertEqual(sync.run(self._args(audit_days=5)),0)
         self.assertEqual(processed,[changed,end])
+
+
+    def test_audit_fee_drift_threshold_priority_and_limit(self):
+        start=dt.date(2026,11,20);days=[start-dt.timedelta(days=i) for i in range(1,6)]
+        journal=sync.Journal(self.root/'sync');journal.start('old')
+        for d in days:journal.save('old',d,{'status':'done','rows':100,'billTotalFee':'1000.000'})
+        journal.finish('old','done','x')
+        fee={days[0]:'1049.990',days[1]:'1050.000',days[2]:'900.000',days[3]:'1200.000',days[4]:'1000.000'}
+        cnt={days[4]:101}
+        zto=Mock();zto.call.side_effect=lambda path,body,**k:(lambda d:{'data':{'billCount':cnt.get(d,100),'totalFee':fee[d]}})(dt.date.fromisoformat(body['startTime'][:10]))
+        try:
+            got=sync.audit_days(journal,zto,start,5,limit=10)
+            self.assertEqual([d for d,_ in got],sorted([days[1],days[2],days[3],days[4]]))   # 49.99 元不触发
+            self.assertIn('金额+50.00元',dict(got)[days[1]]);self.assertIn('票数+1',dict(got)[days[4]])
+            top=sync.audit_days(journal,zto,start,5,limit=2)
+            self.assertEqual([d for d,_ in top],sorted([days[4],days[3]]))   # 票数优先，其次变化最大
+        finally:journal.close()
 
 
 if __name__=='__main__':unittest.main()
