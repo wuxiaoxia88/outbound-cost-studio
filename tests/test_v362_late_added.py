@@ -53,7 +53,7 @@ class LateAdded(unittest.TestCase):
     def _args(self,**kw):
         key=self.root/'key.json';key.write_text(json.dumps({'apiKey':'synthetic-key'}))
         base=dict(home=str(self.root/'sync'),raw_root=str(self.root/'raw'),start=None,end=None,recheck_days=1,resume=[],
-                  restart_export=[],audit_days=0,key_file=str(key),zto_url='http://127.0.0.1:9800',cost_url='http://127.0.0.1:8888',export_root=str(self.root))
+                  restart_export=[],audit_days=0,audit_budget=45,key_file=str(key),zto_url='http://127.0.0.1:9800',cost_url='http://127.0.0.1:8888',export_root=str(self.root))
         base.update(kw);return SimpleNamespace(**base)
 
     def _cost(self):
@@ -72,7 +72,7 @@ class LateAdded(unittest.TestCase):
             with redirect_stdout(io.StringIO()):self.assertEqual(sync.run(self._args(start=str(self.day),end=str(self.day))),0)
         self.assertEqual(seen[0],{'supersedes':{'createStarted':'x','expectedBillCount':100,'taskId':'old-task','status':'failed','rows':100,'billCount':101}})
 
-    def test_audit_adds_only_changed_done_days_before_window(self):
+    def _audit_run(self,**kw):
         today=dt.datetime.now(sync.SHANGHAI).date();end=today-dt.timedelta(days=1)
         changed,same,never=end-dt.timedelta(days=3),end-dt.timedelta(days=2),end-dt.timedelta(days=1)
         journal=sync.Journal(self.root/'sync');journal.start('old')
@@ -80,12 +80,22 @@ class LateAdded(unittest.TestCase):
         journal.save('old',never,{'status':'failed'});journal.finish('old','done','x');journal.close()
         zto=Mock();counts={changed:12,same:20,never:5}
         zto.call.side_effect=lambda path,body,**k:{'data':{'billCount':counts.get(dt.date.fromisoformat(body['startTime'][:10]),1),'totalFee':1}}
-        processed=[]
+        processed=[];out=io.StringIO()
         def fake(day,record,*a,**k):
             processed.append(day);record.update(status='done',rows=1,new=0,replaced=0,duplicate=1,feeGap='0',addedColumns=[],missingColumns=[])
         with patch.object(sync,'HTTP',side_effect=[zto,self._cost()]),patch.object(sync,'process_day',side_effect=fake):
-            with redirect_stdout(io.StringIO()):self.assertEqual(sync.run(self._args(audit_days=5)),0)
-        self.assertEqual(processed,[changed,end])
+            with redirect_stdout(out):self.assertEqual(sync.run(self._args(audit_days=5,**kw)),0)
+        return processed,out.getvalue(),changed,end
+
+    def test_audit_adds_only_changed_done_days_after_regular_days(self):
+        processed,out,changed,end=self._audit_run()
+        self.assertEqual(processed,[end,changed])   # 常规日期优先
+        self.assertIn('巡检重同步',out)
+
+    def test_audit_days_deferred_when_time_budget_used(self):
+        processed,out,changed,end=self._audit_run(audit_budget=0)
+        self.assertEqual(processed,[end])
+        self.assertIn('超出本轮时间预算',out);self.assertNotIn('巡检重同步',out)
 
 
     def test_audit_fee_drift_threshold_priority_and_limit(self):

@@ -493,12 +493,17 @@ def run(args):
         if not health.get('ok') or not version_ok(health.get('version')): raise SyncError('成本服务需为 3.6.4 或更新版本，请先核对版本')
         cost.headers['X-App-Token']=cost.call('/api/bootstrap')['token']
         journal=Journal(home); rid=uuid.uuid4().hex; journal.start(rid)
-        group=None; started=time.monotonic(); records=[]; failed=False
+        group=None; started=time.monotonic(); records=[]; failed=False; deferred=[]; audit=[]
         try:
             audit=audit_days(journal,zto,start,getattr(args,'audit_days',0) or 0,getattr(args,'audit_max',10)) if not args.start else []
-            days=[d for d,_ in audit]+[start+dt.timedelta(days=offset) for offset in range((end-start).days+1)]
-            group=cost.call('/api/v2/batches/start',{'name':f'自动同步 {days[0]}…{end}','conflictRule':'replace','source':'automatic'})['id']
+            # 常规复核日期优先；巡检日期排在后面，且只在时间预算内开始（Hermes 任务 3600 秒超时）。
+            regular=[start+dt.timedelta(days=offset) for offset in range((end-start).days+1)]
+            audited={d for d,_ in audit}; days=regular+[d for d,_ in audit if d not in regular]
+            budget=getattr(args,'audit_budget',45)*60
+            group=cost.call('/api/v2/batches/start',{'name':f'自动同步 {min(days)}…{end}','conflictRule':'replace','source':'automatic'})['id']
             for index,day in enumerate(days):
+                if day in audited and day not in regular and time.monotonic()-started>=budget:
+                    deferred=[d for d in days[index:]];break
                 t=time.monotonic(); record=journal.previous(day) or {}
                 # 完成过的日期需重新导出，才能发现后续补录/改价。
                 if record.get('status')=='done': record={}
@@ -538,7 +543,10 @@ def run(args):
                 else: p=f"{r['day'][5:]}：失败，{r.get('error','待核查')}"
                 pieces.append(p)
             elapsed=int(time.monotonic()-started)
-            if audit: pieces.insert(0,'巡检重同步 '+'、'.join(f'{d.strftime("%m-%d")}（{note}）' for d,note in audit))
+            if audit:
+                done_audit=[(d,n) for d,n in audit if d not in deferred]
+                if done_audit: pieces.insert(0,'巡检重同步 '+'、'.join(f'{d.strftime("%m-%d")}（{note}）' for d,note in done_audit))
+                if deferred: pieces.append('巡检 '+'、'.join(d.strftime('%m-%d') for d in deferred)+' 超出本轮时间预算，下轮再做')
             summary='出港同步 '+('；'.join(pieces) or '未完成，请检查成本服务')+f'；用时 {elapsed//60} 分 {elapsed%60} 秒'+('；本轮有失败' if failed else '')
             journal.finish(rid,'failed' if failed else 'done',summary); journal.close()
         print(summary); return int(failed)
@@ -556,6 +564,7 @@ def main():
     go=sub.add_parser('run'); go.add_argument('--from',dest='start'); go.add_argument('--to',dest='end')
     go.add_argument('--recheck-days',type=int,default=None,help='默认4天，周日7天；显式数值优先')
     go.add_argument('--audit-days',type=int,default=30,help='复核窗口之前再查多少天票数与账单金额，有变化才重新同步；0 关闭；指定 --from 时不巡检')
+    go.add_argument('--audit-budget',type=int,default=45,help='本轮开始后超过多少分钟不再开始新的巡检日期（Hermes 任务 60 分钟超时）')
     go.add_argument('--audit-max',type=int,default=10,help='每轮巡检最多重新同步的天数，票数不同优先、金额变化大的其次')
     go.add_argument('--resume',nargs=3,action='append',default=[],metavar=('DAY','TASK_ID','FILE'),help='核实原任务后接续已有文件，不重复创建导出')
     go.add_argument('--restart-export',action='append',default=[],metavar='DAY',help='人工确认旧任务不再使用后，对指定日期另建导出；旧日志保留')
