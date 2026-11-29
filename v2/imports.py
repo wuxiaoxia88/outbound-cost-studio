@@ -56,6 +56,39 @@ def finish(wh, req):
     return {'ok':True,'group':read(wh,gid)}
 
 
+STALE_ISSUE='平台已删除：整天同步文件未包含'
+
+
+def reconcile(wh, req):
+    """整天同步专用：文件已核对为该交件日全量后，撤下库里这一天有、文件里没有的运单。
+    记入导入日志（before-image），撤销本组导入时一并恢复；超过 limit 只报告不撤。"""
+    gid,bid=req['id'],req['batch']
+    day=datetime.date.fromisoformat(str(req['day']));expected=int(req['expected']);limit=int(req.get('limit',50))
+    with wh.wlock:
+        c=wh.cursor();c.execute('BEGIN')
+        try:
+            if require_open(c,gid)!='replace':raise ValueError('只有替换规则的导入可以对账撤下')
+            if not c.execute('SELECT 1 FROM import_files WHERE group_id=? AND batch_id=?',[gid,bid]).fetchone():raise ValueError('文件不属于本次导入')
+            c.execute('CREATE OR REPLACE TEMP TABLE file_waybills AS SELECT DISTINCT s.waybill FROM import_members m JOIN ship s ON s.id=m.row_id WHERE m.batch_id=?',[bid])
+            got=c.execute('SELECT count(*) FROM file_waybills').fetchone()[0]
+            if got!=expected:raise ValueError(f'文件运单数 {got} 与核对票数 {expected} 不一致，未对账')
+            stale_sql='SELECT id FROM ship WHERE day=? AND state IN (0,1,2) AND waybill NOT IN (SELECT waybill FROM file_waybills)'
+            waybills=[r[0] for r in c.execute('SELECT DISTINCT waybill FROM ship WHERE id IN ('+stale_sql+') ORDER BY 1',[day]).fetchall()]
+            result={'stale':len(waybills),'retired':0,'waybills':waybills[:20]}
+            if waybills and len(waybills)<=limit:
+                from . import retention
+                event(c,gid,None,stale_sql,[day])
+                retention.retire(c,gid,stale_sql,[day])
+                c.execute('UPDATE ship SET state=-1,issue=? WHERE id IN ('+stale_sql+')',[STALE_ISSUE,day])
+                wh.audit(c,'对账撤下',{'group':gid,'batch':bid,'day':str(day),'waybills':waybills});wh.bump(c)
+                result['retired']=len(waybills)
+            c.execute('COMMIT')
+        except Exception:c.execute('ROLLBACK');raise
+        finally:
+            c.execute('DROP TABLE IF EXISTS file_waybills');c.close()
+    return result
+
+
 def event(c,gid,batch=None,ids_sql='SELECT id FROM ship WHERE FALSE',args=None):
     eid=c.execute("SELECT nextval('import_event_id')").fetchone()[0]
     c.execute('INSERT INTO import_events VALUES (?,?,?)',[eid,gid,batch])

@@ -34,7 +34,7 @@ class LateAdded(unittest.TestCase):
         source.write_bytes(workbook(H,[row(f'test-{i}',2,hand='2026-10-15 13:00:00') for i in range(rows)]))
         zto=Mock();zto.call.return_value={'data':{'billCount':after,'totalFee':rows*2}}
         cost=Mock();cost.upload.return_value='job'
-        cost.call.return_value={'state':'done','stats':{'new':rows,'duplicate':0}}
+        cost.call.return_value={'state':'done','stats':{'new':rows,'duplicate':0},'batchId':'b','stale':0,'retired':0,'waybills':[]}
         record={'expectedBillCount':expected}
         sync.process_day(self.day,record,lambda r:None,zto,cost,'g',self.root/'archive',('test-task',str(source)),self.root)
         return record,cost
@@ -58,7 +58,7 @@ class LateAdded(unittest.TestCase):
 
     def _cost(self):
         cost=Mock();cost.headers={}
-        cost.call.side_effect=lambda p,*a,**k:{'/api/health':{'ok':True,'version':'3.6.2'},'/api/bootstrap':{'token':'t'},'/api/v2/batches/start':{'id':'g'},'/api/v2/batches/finish':{}}[p]
+        cost.call.side_effect=lambda p,*a,**k:{'/api/health':{'ok':True,'version':'3.6.4'},'/api/bootstrap':{'token':'t'},'/api/v2/batches/start':{'id':'g'},'/api/v2/batches/finish':{}}[p]
         return cost
 
     def test_failed_after_download_restarts_export_automatically(self):

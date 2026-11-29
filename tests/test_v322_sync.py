@@ -134,7 +134,7 @@ class ExportAssociation(unittest.TestCase):
         key=self.root/'key.json';key.write_text(json.dumps({'apiKey':'synthetic-key'}))
         args=SimpleNamespace(home=str(self.root/'sync'),raw_root=str(self.root/'raw'),start=str(self.day),end=str(self.day+dt.timedelta(days=1)),recheck_days=3,resume=[],key_file=str(key),zto_url='http://127.0.0.1:9800',cost_url='http://127.0.0.1:8888',export_root=str(self.root))
         cost=Mock();cost.headers={}
-        cost.call.side_effect=lambda p,*a,**k:{'/api/health':{'ok':True,'version':'3.2.2'},'/api/bootstrap':{'token':'test'},'/api/v2/batches/start':{'id':'g'},'/api/v2/batches/finish':{}}[p]
+        cost.call.side_effect=lambda p,*a,**k:{'/api/health':{'ok':True,'version':'3.6.4'},'/api/bootstrap':{'token':'test'},'/api/v2/batches/start':{'id':'g'},'/api/v2/batches/finish':{}}[p]
         def api(path,body,**kwargs):
             if 'outbound-bill/query' in path:return {'data':{'billCount':100,'totalFee':200}}
             if 'create-export-task' in path:return {}

@@ -26,7 +26,7 @@ from v2.store import REQUIRED, calamine_rows, streaming_rows
 
 
 def version_ok(v):
-    try:return tuple(int(x) for x in str(v).split('.')[:3])>=(3,2,1)
+    try:return tuple(int(x) for x in str(v).split('.')[:3])>=(3,6,4)
     except ValueError:return False
 
 try: SHANGHAI = ZoneInfo('Asia/Shanghai')
@@ -431,6 +431,10 @@ def process_day(day, record, save, zto, cost, group, raw_root, resume=None, down
     stats = result['stats']
     if stats.get('conflict'): raise SyncError('导入出现待核冲突，请核对成本库')
     record.pop('error',None)
+    # 文件已核对为本交件日全量：撤下平台已删除的运单（库里有、文件里没有），超过容差只提示不撤。
+    stale=cost.call('/api/v2/batches/reconcile',{'id':group,'batch':result['batchId'],'day':str(day),'expected':record['rows'],
+                                                'limit':min(LATE_MAX,int(Decimal(record['rows'])*LATE_RATIO))})
+    record.update(staleRetired=stale['retired'],staleFound=stale['stale'],staleWaybills=stale['waybills'])
     record.update(status='done',new=max(0,stats['new']-stats.get('replaced',0)),replaced=stats.get('replaced',0),duplicate=stats['duplicate'])
     save(record)
     return record
@@ -486,7 +490,7 @@ def run(args):
         key = json.loads(Path(args.key_file).expanduser().read_text())['apiKey']
         zto = HTTP(args.zto_url,{'X-API-Key':key}); cost = HTTP(args.cost_url)
         health = cost.call('/api/health')
-        if not health.get('ok') or not version_ok(health.get('version')): raise SyncError('成本服务需为 3.2.1 或更新版本，请先核对版本')
+        if not health.get('ok') or not version_ok(health.get('version')): raise SyncError('成本服务需为 3.6.4 或更新版本，请先核对版本')
         cost.headers['X-App-Token']=cost.call('/api/bootstrap')['token']
         journal=Journal(home); rid=uuid.uuid4().hex; journal.start(rid)
         group=None; started=time.monotonic(); records=[]; failed=False
@@ -527,6 +531,8 @@ def run(args):
                 if r['status']=='done':
                     gap=Decimal(r['feeGap']); p=f"{r['day'][5:]}：{r['rows']:,} 票 ✓ 票数对账一致；新增 {r['new']:,}、替换 {r['replaced']:,}、重复 {r['duplicate']:,}"
                     if r.get('lateAdded'): p=p.replace('✓ 票数对账一致',f"✓ 票数对账：平台后补 {r['lateAdded']} 票，下次复核补齐")
+                    if r.get('staleRetired'): p+=f"；撤下平台已删除 {r['staleRetired']} 票"
+                    elif r.get('staleFound'): p+=f"；库里多 {r['staleFound']} 票超出自动撤下上限，请人工核对"
                     if gap: p+=f'；账单金额差额 {gap} 元'
                     if r['addedColumns'] or r['missingColumns']: p+='；字段有变化'
                 else: p=f"{r['day'][5:]}：失败，{r.get('error','待核查')}"

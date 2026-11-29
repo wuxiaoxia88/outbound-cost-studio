@@ -126,7 +126,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(zto.call.call_count,5)  # 自动再运行不能重新创建任务或重置五次预算。
         f.write_bytes(workbook(H,[row('test-1',2,hand='2026-10-15 12:00:00')]))
         zto.call.side_effect=None;zto.call.return_value={'data':{'billCount':1,'totalFee':2}}
-        cost.call.return_value={'state':'done','stats':{'new':1,'duplicate':0}}
+        cost.call.return_value={'state':'done','stats':{'new':1,'duplicate':0},'batchId':'b','stale':0,'retired':0,'waybills':[]}
         sync.process_day(self.day,record,lambda r:None,zto,cost,'g',self.root/'raw',('test-task',str(f)),self.root,sleep)
         self.assertEqual(record['status'],'done');self.assertNotIn('downloadAttempts',record)
 
@@ -144,7 +144,7 @@ class SyncTests(unittest.TestCase):
                 self.assertEqual(body,{'taskId':'test-task'});links.append(len(links)+1)
                 return {'data':{'results':{'fetchLinkApi':f'https://file-storage.gw.zt-express.com/download?signature=secret{len(links)}'}}}
             return {'data':{'billCount':1,'totalFee':2}}
-        zto.call.side_effect=api;cost=Mock();cost.upload.return_value='test-job';cost.call.return_value={'state':'done','stats':{'new':1,'duplicate':0}}
+        zto.call.side_effect=api;cost=Mock();cost.upload.return_value='test-job';cost.call.return_value={'state':'done','stats':{'new':1,'duplicate':0},'batchId':'b','stale':0,'retired':0,'waybills':[]}
         opener=Mock();opener.open.side_effect=[io.BytesIO(b'jpeg'),io.BytesIO(b'PK broken zip'),io.BytesIO(valid)];sleep=Mock()
         with patch.object(sync.urllib.request,'build_opener',return_value=opener):
             record=sync.process_day(self.day,{},lambda r:saved.append(dict(r)),zto,cost,'g',self.root/'raw',download_root=self.root,sleep=sleep)
@@ -165,7 +165,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(record['downloadState'],'recovered')
         source.write_bytes(workbook(H,[row('test-1',2,hand='2026-10-15 12:00:00')]))
         zto=Mock();zto.call.return_value={'data':{'billCount':1,'totalFee':2}}
-        cost=Mock();cost.upload.return_value='test-job';cost.call.return_value={'state':'done','stats':{'new':1,'duplicate':0}}
+        cost=Mock();cost.upload.return_value='test-job';cost.call.return_value={'state':'done','stats':{'new':1,'duplicate':0},'batchId':'b','stale':0,'retired':0,'waybills':[]}
         with patch.object(sync,'download_task_file') as download:
             sync.process_day(self.day,{},lambda r:None,zto,cost,'g',self.root/'archive',('test-task',str(source)),self.root,sleep)
             download.assert_not_called()
@@ -218,7 +218,7 @@ class SyncTests(unittest.TestCase):
         zto.call.side_effect=upstream
         cost=Mock();cost.headers={}
         def cost_call(path,*args,**kwargs):
-            return {'/api/health':{'ok':True,'version':'3.2.1'},'/api/bootstrap':{'token':'test-token'},'/api/v2/batches/start':{'id':'test-group'},'/api/v2/batches/finish':{}}[path]
+            return {'/api/health':{'ok':True,'version':'3.6.4'},'/api/bootstrap':{'token':'test-token'},'/api/v2/batches/start':{'id':'test-group'},'/api/v2/batches/finish':{}}[path]
         cost.call.side_effect=cost_call
         with patch.object(sync,'HTTP',side_effect=[zto,cost,zto,cost]),patch.object(sync,'download_task_file',side_effect=sync.SyncError('bad')) as download,patch.object(sync.time,'sleep') as sleep:
             for _ in range(2):

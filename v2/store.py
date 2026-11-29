@@ -289,7 +289,7 @@ class Warehouse:
                     ORDER BY b.created DESC LIMIT 1""",[digest,digest+'#']).fetchone()
                 if not old:return None
                 stats=json.loads(old[1]);stats.update(new=0,replaced=0,conflict=0,duplicate=stats['rows'],system=0)
-                imports.file_link(c,gid,old[0],name,stats)
+                imports.file_link(c,gid,old[0],name,stats);job['batchId']=old[0]
                 return stats
             with self.wlock:stats=duplicate()
             if stats is None:
@@ -308,6 +308,7 @@ class Warehouse:
                             stored=digest if not self.cursor().execute('SELECT 1 FROM batches WHERE sha256=?',[digest]).fetchone() else digest+'#'+bid
                             try:stats=self._load(bid,name,stored,files,headers,gid)
                             except Exception:dest.unlink(missing_ok=True);raise
+                            job['batchId']=bid
             job.update(state='done',phase='完成',message='该文件已导入过，未重复累计' if stats['duplicate']==stats['rows'] else '导入完成',rows=stats['rows'],stats=stats)
             if auto:imports.finish(self,{'id':gid})
             return job
