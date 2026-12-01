@@ -92,12 +92,15 @@ class ProfitSync(unittest.TestCase):
         days = ps.plan_days(self.j, today)
         self.assertNotIn(dt.date(2026, 11, 1), days); self.assertIn(dt.date(2026, 11, 2), days)
         self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 6))), 7)
-        self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 14))), 7)
-        recalc = ps.plan_days(self.j, dt.date(2026, 12, 16))    # 政策回算后：11-01 的 12-01 拉取也要重拉
-        self.assertEqual(len(recalc), 37); self.assertIn(dt.date(2026, 11, 1), recalc)
-        self.j.save(dt.date(2026, 11, 1), {'status': 'done', 'fetchedAt': '2026-12-15T03:00'})
-        self.assertNotIn(dt.date(2026, 11, 1), ps.plan_days(self.j, dt.date(2026, 12, 17)))
-        self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 21))), 7)
+        self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 7))), 7)
+        first = ps.plan_days(self.j, dt.date(2026, 12, 8))      # 8 日：12-01 前后的拉取都早于 8 日，整月重拉
+        self.assertEqual(len(first), 37); self.assertIn(dt.date(2026, 11, 1), first)
+        self.j.save(dt.date(2026, 11, 1), {'status': 'done', 'fetchedAt': '2026-12-08T03:00'})
+        self.assertNotIn(dt.date(2026, 11, 1), ps.plan_days(self.j, dt.date(2026, 12, 10)))
+        self.assertIn(dt.date(2026, 11, 1), ps.plan_days(self.j, dt.date(2026, 12, 11)))   # 回算后再拉
+        self.j.save(dt.date(2026, 11, 1), {'status': 'done', 'fetchedAt': '2026-12-11T03:00'})
+        self.assertNotIn(dt.date(2026, 11, 1), ps.plan_days(self.j, dt.date(2026, 12, 12)))
+        self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 13))), 7)
         self.assertEqual(ps.plan_days(self.j, today, dt.date(2026, 9, 1), dt.date(2026, 9, 3)), [dt.date(2026, 9, d) for d in (1, 2, 3)])
 
     def _args(self, **kw):
