@@ -92,6 +92,12 @@ class ProfitSync(unittest.TestCase):
         days = ps.plan_days(self.j, today)
         self.assertNotIn(dt.date(2026, 11, 1), days); self.assertIn(dt.date(2026, 11, 2), days)
         self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 6))), 7)
+        self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 14))), 7)
+        recalc = ps.plan_days(self.j, dt.date(2026, 12, 16))    # 政策回算后：11-01 的 12-01 拉取也要重拉
+        self.assertEqual(len(recalc), 37); self.assertIn(dt.date(2026, 11, 1), recalc)
+        self.j.save(dt.date(2026, 11, 1), {'status': 'done', 'fetchedAt': '2026-12-15T03:00'})
+        self.assertNotIn(dt.date(2026, 11, 1), ps.plan_days(self.j, dt.date(2026, 12, 17)))
+        self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 21))), 7)
         self.assertEqual(ps.plan_days(self.j, today, dt.date(2026, 9, 1), dt.date(2026, 9, 3)), [dt.date(2026, 9, d) for d in (1, 2, 3)])
 
     def _args(self, **kw):
@@ -126,9 +132,22 @@ class ProfitSync(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             ps.month_report(SimpleNamespace(home=str(self.home), month='2026-09'), platform=p)
         text = (self.home/'reports'/'2026-09.md').read_text()
-        self.assertIn('本地日文件 2/30 天', text); self.assertIn('| 票数 | 2 | 2 | 0 | ✓ |', text)
-        self.assertIn('| 派费 deliveryFeeCost | 2.40 | 3.40 | -1.00 | ✓ |', text)
-        self.assertIn('全部在 1 元内', text)
+        self.assertIn('本地日文件 2/30 天', text); self.assertIn('| 票数 | 2 | 2 | 0 | — | ✓ |', text)
+        self.assertIn('| 派费 deliveryFeeCost | 2.40 | 3.40 | -1.00 | -0.50000 | ✗ |', text)
+        self.assertIn('需查明', text)
+
+    def test_month_report_per_bill_tolerance(self):
+        d = dt.date(2026, 9, 1)
+        rows = [bill(f'test-{i}', d, income='3', cost='2.5', zc='0') for i in range(3000)]
+        plat = {'totalBillCount': '3001', 'totalIncome': '9000', 'totalCost': '7502.9', 'totalProfit': '1497.1',
+                'policyFee': '-3002.9', 'deliveryFeeCost': '3600'}
+        p = FakePlatform({d: rows}, {(d, dt.date(2026, 9, 30), 2): plat})
+        ps.process_day(p, self.home, d, self.j)
+        with redirect_stdout(io.StringIO()):
+            ps.month_report(SimpleNamespace(home=str(self.home), month='2026-09'), platform=p)
+        text = (self.home/'reports'/'2026-09.md').read_text()
+        self.assertIn('✓ 后补件容差内', text); self.assertIn('| -2.90 | -0.00097 | ✓ 每票≤0.001元 |', text)
+        self.assertIn('结论：通过', text)
 
 
 if __name__ == '__main__': unittest.main()

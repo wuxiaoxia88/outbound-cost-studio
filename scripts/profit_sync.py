@@ -26,7 +26,11 @@ ADAPTER = '/api/data/site-send-profit-v2/'
 SITE_ID = 2325                          # 温州瑞安二部（siteCode 57731）
 PAGE = 5000
 RECENT = 7                              # 每天复拉最近 7 天
-MONTH_START_DAYS = 5                    # 每月 1~5 日补拉上月整月（等包月费、政策月结）
+MONTH_START_DAYS = 5                    # 每月 1~5 日补拉上月整月（等包月费）
+POLICY_RECALC_DAY = 15                  # 平台次月 10 日左右回算上月政策（日结 90%，回算补齐 10%）；15~20 日再补拉一次
+POLICY_RECALC_END = 20
+COUNT_TOLERANCE = (50, Decimal('0.001'))   # 月票数差：≤50 票且 ≤0.1%（平台后补件）
+PER_BILL_TOLERANCE = Decimal('0.001')      # 金额差摊到每票 ≤0.001 元视为不影响成本
 SUMS = ('totalIncome', 'totalCost', 'totalProfit', 'zcByFee', 'policyFee', 'transitFeeCost', 'deliveryFeeCost')
 SUM_SQL = ', '.join(f'sum("{k}")::VARCHAR' for k in SUMS)
 RETRIES = 3
@@ -171,15 +175,18 @@ def day_path(home, day): return home/'detail'/f'{day:%Y}'/f'{day:%m}'/f'{day}.pa
 
 
 def plan_days(journal, today, start=None, end=None):
-    """显式范围原样返回；否则最近 7 天 + 月初补拉上月中本月 1 日前最后拉取的日期。"""
+    """显式范围原样返回；否则最近 7 天 + 上月补拉：1~5 日补拉本月 1 日前拉取的上月日期，
+    15~20 日补拉政策回算（本月 15 日前拉取）的上月日期。"""
     if start: return [start+dt.timedelta(days=i) for i in range((end-start).days+1)]
     yesterday = today-dt.timedelta(days=1)
     days = [yesterday-dt.timedelta(days=i) for i in range(RECENT)][::-1]
-    if today.day <= MONTH_START_DAYS:
+    cutoff = today.replace(day=1) if today.day <= MONTH_START_DAYS else \
+        today.replace(day=POLICY_RECALC_DAY) if POLICY_RECALC_DAY <= today.day <= POLICY_RECALC_END else None
+    if cutoff:
         first = today.replace(day=1); prev = (first-dt.timedelta(days=1)).replace(day=1)
         for i in range((first-prev).days):
             d = prev+dt.timedelta(days=i)
-            if d not in days and (journal.get(d).get('fetchedAt') or '') < first.isoformat(): days.append(d)
+            if d not in days and (journal.get(d).get('fetchedAt') or '') < cutoff.isoformat(): days.append(d)
     return days
 
 
@@ -262,15 +269,23 @@ def month_report(args, platform=None):
                 ('利润 totalProfit（不含包月费）', dec(loc['totalProfit'])+z, dec(plat.get('totalProfit')), None),
                 ('政策 policyFee', dec(loc['policyFee']), dec(plat.get('policyFee')), None),
                 ('派费 deliveryFeeCost', dec(loc['deliveryFeeCost']), dec(plat.get('deliveryFeeCost')), None)]
-        out += ['| 项目 | 本地明细 | 平台月汇总 | 差额 | 结论 |', '|---|---:|---:|---:|---|']
+        n = max(dec(loc['count']), Decimal(1))
+        out += ['| 项目 | 本地明细 | 平台月汇总 | 差额 | 每票影响 | 结论 |', '|---|---:|---:|---:|---:|---|']
         ok_all = True
         for name, a, b, _ in rows:
-            d = a-b; ok = abs(d) <= (0 if name == '票数' else 1); ok_all &= ok
-            fmt = (lambda x: f'{x:,.0f}') if name == '票数' else (lambda x: f'{x:,.2f}')
-            out.append(f'| {name} | {fmt(a)} | {fmt(b)} | {fmt(d)} | {"✓" if ok else "✗"} |')
+            d = a-b
+            if name == '票数':
+                ok = abs(d) <= COUNT_TOLERANCE[0] and abs(d) <= n*COUNT_TOLERANCE[1]
+                out.append(f'| {name} | {a:,.0f} | {b:,.0f} | {d:,.0f} | — | {"✓" if not d else "✓ 后补件容差内" if ok else "✗"} |')
+            else:
+                per = d/n; exact = abs(d) <= Decimal('0.01'); ok = exact or abs(per) <= PER_BILL_TOLERANCE
+                out.append(f'| {name} | {a:,.2f} | {b:,.2f} | {d:,.2f} | {per:.5f} | {"✓" if exact else "✓ 每票≤0.001元" if ok else "✗"} |')
+            ok_all &= ok
         out += ['', f'- 包月费（按票数分摊）{z:,.2f} 元；按流向重量段 {dec(loc["zcByFeeFlow"]):,.2f} 元。平台汇总页不含包月费，成本、利润已扣除后比较。',
                 f'- 运单号去重 {int(dec(loc["unique"])):,}，与行数{"一致" if loc["unique"] == loc["count"] else "不一致"}。',
-                f'- 结论：{"全部在 1 元内" if ok_all else "存在超过 1 元的差额，需查明"}。']
+                f'- 判定：金额差摊到每票 ≤ 0.001 元视为不影响成本（政策日结 90%、次月 10 日左右回算补齐，月汇总与明细会有小额差）；票数差 ≤ 50 票且 ≤ 0.1%。',
+                *([f'- 注意：上月政策要到本月 {POLICY_RECALC_DAY} 日后补拉才是回算后的数。'] if dt.date.fromisoformat(now()[:10]) < nxt.replace(day=POLICY_RECALC_DAY) else []),
+                f'- 结论：{"通过" if ok_all else "存在每票影响超过 0.001 元的差额，需查明"}。']
         text = '\n'.join(out)+'\n'
     target = home/'reports'/f'{month:%Y-%m}.md'; target.parent.mkdir(parents=True, exist_ok=True); target.write_text(text)
     print(text); return 0
