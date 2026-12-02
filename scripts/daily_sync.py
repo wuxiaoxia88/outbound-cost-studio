@@ -549,6 +549,9 @@ def run(args):
                 if deferred: pieces.append('巡检 '+'、'.join(d.strftime('%m-%d') for d in deferred)+' 超出本轮时间预算，下轮再做')
             summary='出港同步 '+('；'.join(pieces) or '未完成，请检查成本服务')+f'；用时 {elapsed//60} 分 {elapsed%60} 秒'+('；本轮有失败' if failed else '')
             journal.finish(rid,'failed' if failed else 'done',summary); journal.close()
+            # 出港账单变化会影响客户真实利润：通知成本服务后台重算盈亏立方体（失败不影响本次同步结果）。
+            try: cost.call('/api/v2/profit/refresh',{})
+            except Exception: pass
         print(summary); return int(failed)
 
 

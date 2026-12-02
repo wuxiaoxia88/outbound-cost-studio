@@ -7,7 +7,7 @@
   .top-in{padding:0 12px;gap:8px;flex-wrap:nowrap}
   .brand{font-size:15px;padding:8px 0}.brand small,.top-meta{display:none}
   .skins{margin-left:auto}
-  .tabs{position:fixed;left:0;right:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(3,1fr);background:var(--panel);border-top:1px solid var(--line);padding:4px 8px calc(4px + env(safe-area-inset-bottom,0px));box-shadow:0 -4px 16px rgba(20,30,50,.06)}
+  .tabs{position:fixed;left:0;right:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,1fr);background:var(--panel);border-top:1px solid var(--line);padding:4px 8px calc(4px + env(safe-area-inset-bottom,0px));box-shadow:0 -4px 16px rgba(20,30,50,.06)}
   .tabs button{min-height:52px;height:auto;border-bottom:0;border-top:2px solid transparent;font-size:13px;padding:6px 0}
   .tabs button[aria-selected="true"]{border-top-color:var(--accent);border-bottom:0;color:var(--accent)}
   .panel{padding:14px;border-radius:12px}.panel h2{font-size:15px}
@@ -239,3 +239,4 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
  .focus-heat .heat thead th:not(.rowh){padding-right:1px}
  #app .focus-heat .bandh,#app .focus-heat .bact{align-items:flex-end}
 }
+@media (max-width:640px){.pf-scope .scope{flex-direction:column;align-items:stretch;gap:10px}.pf-scope .seg{flex-wrap:wrap}.pf-scope .pf-in{width:100%!important}.pf-tierin input{width:100%;margin:4px 0 0}}

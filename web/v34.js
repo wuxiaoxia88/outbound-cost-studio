@@ -92,6 +92,7 @@ function renderPage(){
   $('#versionTag').textContent='v'+st.meta.version;$('#versionTag').title=`发布 ${st.meta.released} · 数据版本 ${st.meta.dataVersion}`;
   renderAppearance();hideTip();
   if(st.page==='quote'){renderQuote();return}
+  if(st.page==='profit'){renderProfit();return}
   if(st.page==='data'){$('#app').innerHTML=(mobileLayout()?mobileSettings():settingsPage()+appearancePanel()+zoneEditor()+bandSchemesPanel());renderAppearance();return}
   renderAppearance();hideTip();
   const r=st.result;

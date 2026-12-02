@@ -543,3 +543,25 @@ tr.qzone th{text-align:left;padding:12px 6px 4px;font-weight:600;border-bottom:1
 .cost-pair .cost-source th,.cost-pair .cost-source td,.cost-pair .cost-outcome td{width:33.33%;padding:7px 8px;text-align:right;vertical-align:top}.cost-pair .cost-source th{text-align:left}.cost-pair .cost-source small,.cost-pair .cost-outcome small,.cost-pair .cost-source b,.cost-pair .cost-outcome b{display:block}.cost-pair .cost-outcome{background:var(--panel2)}.cost-pair .cost-outcome b{font-size:12px;margin-top:2px}.cost-pair .cost-source b{font-size:12px}.cost-pair .cost-outcome td{border-bottom:2px solid var(--line)}
 /* Keep the new header metadata and total auxiliary value inside the A4 matrix. */
 .sheet .focus-heat .rheat .tot small{display:inline;font-size:7px;line-height:1;margin-left:3px}.sheet .focus-heat .rheat .tot{padding:0 2px;line-height:1}.sheet .focus-heat .rheat tbody td,.sheet .focus-heat .rheat tbody th{height:3.75mm;line-height:1}.sheet .focus-heat .focus-tools:empty{display:none}.sheet .focus-heat .rheat thead .bw{font-size:7px;line-height:1.05}
+
+/* 利润页 */
+.pf-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px}
+@media (max-width:900px){.pf-grid{grid-template-columns:1fr}}
+.pf-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:560px){.pf-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.pf-note p{margin:0 0 4px;font-size:13px}.pf-note p:last-child{margin:0}
+.pf-num{width:90px}
+.pf-tierin{margin:10px 0 6px;font-size:12px;color:var(--ink2)}.pf-tierin input{width:220px;margin-left:6px}
+.pf-bar{display:block;height:10px;border-radius:3px;background:var(--accent)}.pf-bar.neg{background:var(--g2)}
+.pf-mix td{padding:5px 8px}.pf-sum td{font-weight:600;border-top:1px solid var(--line)}
+.pf-scroll{max-height:620px;overflow:auto}.pf-scroll thead th{position:sticky;top:0;background:var(--panel);z-index:1}
+.pf-cust td:first-child{min-width:220px}
+.pf-l2 td:first-child{padding-left:30px}.pf-l3 td:first-child{padding-left:52px;color:var(--ink2)}
+.pf-on td{background:var(--accent-soft)}
+.pf-tog{display:inline-block;width:18px;border:0;background:none;color:var(--accent);cursor:pointer;padding:0;font-size:12px}
+.linkish{border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:inherit}
+.pf-cust td .linkish{color:var(--accent)}
+.list th .linkish{color:var(--ink3);font-weight:500}
+.pf-mx td{min-width:64px}.pf-mx td.pf-c{color:var(--ink)}
+.pf-in{border:1px solid var(--line);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;background:var(--panel);color:var(--ink);min-width:0}
+.pf-scope .field{flex:0 1 auto}

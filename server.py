@@ -151,6 +151,9 @@ def main():
     except Exception:
         server.server_close(); raise
     responses.service(warehouse).start()
+    # 启动时后台补算过期的客户利润立方体（盈亏明细或出港账单有变化的日期）。
+    from v2 import profit
+    if (profit.home(warehouse)/'detail').exists(): profit.start_refresh(warehouse)
     url='http://127.0.0.1:'+str(server.server_port)
     print('出港成本分析 '+url,flush=True)
     if not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(url)).start()

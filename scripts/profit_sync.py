@@ -239,11 +239,21 @@ def run(args, today=None, platform=None):
                 lines.append(describe(day, r)); print(lines[-1], flush=True)
             summary = '盈亏同步 '+'；'.join(lines)+(f'；超出时间预算，{deferred} 天下轮继续' if deferred else '')+f'；用时 {round((time.monotonic()-began)/60)} 分钟'
             journal.finish(rid, 'failed' if failed else 'done', summary)
+            notify_cost(getattr(args, 'cost_url', None))
             print(summary)
             return 1 if failed else 0
         except BaseException:
             journal.finish(rid, 'failed', '同步中断'); raise
         finally: journal.close()
+
+
+def notify_cost(url):
+    """通知成本服务后台重算客户利润立方体；服务未启动或旧版本时忽略。"""
+    if not url: return
+    try:
+        cost = HTTP(url); cost.headers['X-App-Token'] = cost.call('/api/bootstrap')['token']
+        cost.call('/api/v2/profit/refresh', {})
+    except Exception: pass
 
 
 def month_report(args, platform=None):
@@ -298,6 +308,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--home', default=os.environ.get('PROFIT_DATA', str(Path.home()/'cost-studio-data'/'profit')))
     p.add_argument('--zto-url', default='http://127.0.0.1:9800')
+    p.add_argument('--cost-url', default='http://127.0.0.1:8888', help='同步后通知成本服务重算客户利润；空字符串不通知')
     p.add_argument('--key-file', default=str(Path.home()/'Library/Application Support/zto-cli/server.json'))
     sub = p.add_subparsers(dest='command', required=True)
     go = sub.add_parser('run'); go.add_argument('--from', dest='start'); go.add_argument('--to', dest='end')
