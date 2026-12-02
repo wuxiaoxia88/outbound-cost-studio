@@ -842,19 +842,41 @@ async function pfLoadMatrix(){const g=++PF.mxSeq;PF.mxLoading=true;
   const req={from:PF.from,to:PF.to,edges:pfCuts(PF.edges).filter(x=>x>0)};if(PF.sel)req.l1=PF.sel;else if(PF.type)req.t=PF.type;
   try{const m=await api('profit/matrix',req);if(g!==PF.mxSeq)return;PF.mx={...m,rows:m.rows.map(r=>Object.fromEntries(m.cols.map((c,i)=>[c,r[i]])))}}
   catch(e){if(g===PF.mxSeq)PF.mx={error:e.message}}
-  if(g===PF.mxSeq){PF.mxLoading=false;render()}}
+  if(g===PF.mxSeq){PF.mxLoading=false;pfRefresh()}}
 
 function renderProfit(){
   if(!PF.status&&!PF.loading&&!PF.error){pfLoad();return}
   const head=pfScope();
   if(PF.error){$('#app').innerHTML=head+`<section class="panel" role="alert"><h2>利润数据未读取</h2><p>${esc(PF.error)}</p>${btn('重新读取','data-pfreload')}</section>`;return}
   if(!PF.data){$('#app').innerHTML=head+'<section class="panel"><p class="hint" role="status">正在读取盈亏数据…</p></section>';return}
-  const q=PF.q.trim(),list=PF.data.rows.filter(r=>(!PF.type||r.t===PF.type)&&(!q||[r.l1,r.l2,r.l3].some(x=>(x||'').includes(q))));
+  $('#app').innerHTML=head+`<div id="pfBody" class="pf-body">${pfBodyHtml()}</div>`;
+}
+const pfMatch=(r,q)=>!q||[r.l1,r.l2,r.l3].some(x=>(x||'').toLowerCase().includes(q));
+function pfBodyHtml(){
+  const q=PF.q.trim().toLowerCase(),list=PF.data.rows.filter(r=>(!PF.type||r.t===PF.type)&&pfMatch(r,q));
   const days=PF.data.days||1,all=pfCalc(list.reduce(pfAdd,{}));
   const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{key:r.l1,t:r.t};pfAdd(a,r);L1.set(r.l1,a)}
   const cust=[...L1.values()].map(a=>({...pfCalc(a),key:a.key,t:a.t,day:a.n/days}));
-  $('#app').innerHTML=head+pfNotes(all)+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
+  return pfNotes(all)+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
 }
+// 只重画结果区：筛选栏（含正在输入的搜索框）保持不动，避免打断中文输入法。
+function pfRefresh(){const b=document.getElementById('pfBody');if(!b||!PF.data){render();return}
+  const a=document.activeElement,id=b.contains(a)?a.id:null,pos=id?a.selectionStart:null;b.innerHTML=pfBodyHtml();
+  if(id){const n=document.getElementById(id);if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch{}}}}
+// 搜索下拉：结算对象 / 主客户 / 面单账号，按“开头匹配优先、票数多优先”排序。
+function pfSuggest(text){const q=text.trim().toLowerCase(),box=document.getElementById('pfSug');if(!box)return;
+  if(!q||!PF.data){box.hidden=true;box.innerHTML='';$('#pfQ')?.setAttribute('aria-expanded','false');return}
+  const m=new Map();
+  for(const r of PF.data.rows){if(PF.type&&r.t!==PF.type)continue;
+    for(const [lv,name,label] of [[1,r.l1,'结算对象'],[2,r.l2,'主客户'],[3,r.l3,'面单账号']]){if(!name||!name.toLowerCase().includes(q))continue;
+      const k=lv+'|'+r.l1+'|'+(lv>1?r.l2:'')+'|'+(lv>2?name:'');const x=m.get(k)||{lv,name,label,l1:r.l1,l2:r.l2,n:0};x.n+=r.n;m.set(k,x)}}
+  const items=[...m.values()].sort((a,b)=>(b.name.toLowerCase().startsWith(q)-a.name.toLowerCase().startsWith(q))||(a.lv-b.lv)||(b.n-a.n)).slice(0,12);
+  PF.sug=items;PF.sugAt=-1;
+  box.innerHTML=items.length?items.map((x,i)=>`<div class="pf-opt" role="option" id="pfOpt${i}" data-pfpick="${i}"><b>${esc(x.name)}</b><span class="hint">${x.label}${x.lv>1?' · '+esc(x.l1):''} · ${int(x.n)} 票</span></div>`).join(''):'<div class="pf-opt hint">没有匹配的客户</div>';
+  box.hidden=false;$('#pfQ')?.setAttribute('aria-expanded','true')}
+function pfPick(i){const x=PF.sug?.[i];if(!x)return;
+  PF.q=x.name;PF.sel=x.l1;PF.open.add('1|'+x.l1);if(x.lv===3)PF.open.add('1|'+x.l1+'|'+(x.l2||''));
+  render();pfLoadMatrix()}
 function pfScope(){const s=PF.status,types=PF.data?[...new Set(PF.data.rows.map(r=>r.t))].filter(Boolean):[];
   return `<section class="panel pf-scope"><div class="scope">
   <div class="field"><span class="lab">日期（揽收）${s?` · 已有 ${esc(s.from)} 至 ${esc(s.to)}`:''}</span><div class="seg">${[['month','本月'],['previous','上月'],['days30','近 30 天'],['custom','自定义']].map(([k,v])=>`<button data-pfdate="${k}" aria-pressed="${PF.preset===k}" ${s?'':'disabled'}>${v}</button>`).join('')}</div>
@@ -862,7 +884,7 @@ function pfScope(){const s=PF.status,types=PF.data?[...new Set(PF.data.rows.map(
   <div class="field"><span class="lab">包月费分摊</span><div class="seg">${[['ticket','按票数'],['flow','按流向重量段'],['none','不分摊']].map(([k,v])=>`<button data-pfzc="${k}" aria-pressed="${PF.zc===k}">${v}</button>`).join('')}</div></div>
   <div class="field"><span class="lab">公共成本（元/票）</span><input class="pf-in pf-num" id="pfPub" type="number" step="0.01" min="0" value="${PF.pub}"></div>
   <div class="field"><span class="lab">结算对象类型</span><select id="pfType" class="btn">${opt('',!PF.type,'全部类型')}${types.map(t=>opt(t,PF.type===t,t)).join('')}</select></div>
-  <div class="field"><span class="lab">搜索客户</span><input class="pf-in" id="pfQ" style="width:220px" value="${esc(PF.q)}" placeholder="结算对象 / 主客户 / 面单账号"></div>
+  <div class="field"><span class="lab">搜索客户</span><div class="pf-combo"><input class="pf-in" id="pfQ" style="width:240px" value="${esc(PF.q)}" placeholder="输入结算对象 / 主客户 / 面单账号" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="pfSug" aria-autocomplete="list">${PF.q?'<button class="pf-clear" data-pfclear aria-label="清除搜索">×</button>':''}<div id="pfSug" class="pf-sug" role="listbox" hidden></div></div></div>
   <div class="field act-field">${btn('导出客户表','data-pfexport '+(PF.data?'':'disabled'))}</div>
   <span role="status" class="hint" style="margin-left:auto">${PF.loading?'正在更新…':PF.data?`${esc(PF.data.from||PF.from)} 至 ${esc(PF.data.to||PF.to)} · ${PF.data.days} 天`:''}</span></div></section>`}
 function pfNotes(all){const s=PF.status,sync=s?.sync||{};
@@ -921,22 +943,34 @@ function pfExport(){const q=PF.q.trim(),list=PF.data.rows.filter(r=>(!PF.type||r
 document.addEventListener('click',async e=>{if(st.page!=='profit')return;const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
   if(d.pfdate){if(d.pfdate==='custom'){PF.preset='custom';render();return}pfPreset(d.pfdate);pfLoad();return}
   if(d.pfzc){PF.zc=d.pfzc;pfRemember();render();return}
-  if(d.pfmetric){PF.metric=d.pfmetric;pfRemember();render();return}
-  if(d.pfopen){PF.open.has(d.pfopen)?PF.open.delete(d.pfopen):PF.open.add(d.pfopen);render();return}
-  if(d.pfsel!==undefined){PF.sel=d.pfsel&&PF.sel!==d.pfsel?d.pfsel:null;render();pfLoadMatrix();return}
-  if(d.pfsort){PF.desc=PF.sort===d.pfsort?!PF.desc:true;PF.sort=d.pfsort;render();return}
+  if(d.pfmetric){PF.metric=d.pfmetric;pfRemember();pfRefresh();return}
+  if(d.pfopen){PF.open.has(d.pfopen)?PF.open.delete(d.pfopen):PF.open.add(d.pfopen);pfRefresh();return}
+  if(d.pfsel!==undefined){PF.sel=d.pfsel&&PF.sel!==d.pfsel?d.pfsel:null;pfRefresh();pfLoadMatrix();return}
+  if(d.pfsort){PF.desc=PF.sort===d.pfsort?!PF.desc:true;PF.sort=d.pfsort;pfRefresh();return}
+  if(t.hasAttribute('data-pfclear')){PF.q='';PF.sel=null;render();pfLoadMatrix();$('#pfQ')?.focus();return}
   if(t.hasAttribute('data-pfexport')){pfExport();return}
   if(t.hasAttribute('data-pfreload')){PF.status=null;PF.error=null;pfLoad();return}
   if(t.hasAttribute('data-pfrefresh')){try{await api('profit/refresh',{});toast('已开始重算，稍后刷新');setTimeout(async()=>{PF.status=await api('profit/status');pfLoad()},15000)}catch(x){toast(x.message)}return}
 });
 let pfTimer=null;
-document.addEventListener('input',e=>{if(st.page!=='profit')return;const t=e.target;
-  const later=fn=>{clearTimeout(pfTimer);pfTimer=setTimeout(()=>{fn();pfRemember();const id=t.id,pos=t.selectionStart;render();const n=document.getElementById(id);if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch{}}},350)};
+function pfInput(t){
+  const later=fn=>{clearTimeout(pfTimer);pfTimer=setTimeout(()=>{fn();pfRemember();pfRefresh()},350)};
   if(t.id==='pfPub')later(()=>{PF.pub=Math.max(0,+t.value||0)});
   else if(t.id==='pfTiers')later(()=>{PF.tiers=t.value});
   else if(t.id==='pfPTiers')later(()=>{PF.ptiers=t.value});
-  else if(t.id==='pfQ')later(()=>{PF.q=t.value});
-});
+  else if(t.id==='pfQ'){pfSuggest(t.value);later(()=>{PF.q=t.value;if(!t.value)PF.sel=null})}
+}
+// 中文输入法拼字期间不处理，选字完成（compositionend）后再处理。
+document.addEventListener('input',e=>{if(st.page!=='profit'||e.isComposing)return;pfInput(e.target)});
+document.addEventListener('compositionend',e=>{if(st.page==='profit')pfInput(e.target)});
+document.addEventListener('mousedown',e=>{if(st.page!=='profit')return;const o=e.target.closest('[data-pfpick]');if(o){e.preventDefault();pfPick(+o.dataset.pfpick)}});
+document.addEventListener('keydown',e=>{if(st.page!=='profit'||e.target.id!=='pfQ'||e.isComposing)return;const box=$('#pfSug');
+  if(e.key==='Escape'){if(box)box.hidden=true;return}
+  if(!box||box.hidden||!PF.sug?.length){if(e.key==='Enter'){clearTimeout(pfTimer);PF.q=e.target.value;pfRefresh()}return}
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();PF.sugAt=(PF.sugAt+(e.key==='ArrowDown'?1:-1)+PF.sug.length)%PF.sug.length;
+    box.querySelectorAll('.pf-opt').forEach((o,i)=>o.classList.toggle('on',i===PF.sugAt));e.target.setAttribute('aria-activedescendant','pfOpt'+PF.sugAt);return}
+  if(e.key==='Enter'){e.preventDefault();clearTimeout(pfTimer);if(PF.sugAt>=0)pfPick(PF.sugAt);else{box.hidden=true;PF.q=e.target.value;pfRefresh()}}});
+document.addEventListener('focusout',e=>{if(st.page==='profit'&&e.target.id==='pfQ')setTimeout(()=>{const b=$('#pfSug');if(b)b.hidden=true},150)});
 document.addEventListener('change',e=>{if(st.page!=='profit')return;const t=e.target;
   if(t.id==='pfType'){PF.type=t.value;PF.sel=null;render();pfLoadMatrix();return}
   if(t.id==='pfEdges'){const c=pfCuts(t.value).filter(x=>x>0);if(!c.length){toast('请输入重量段上界，如 0.5,1,2,3,5,10');return}PF.edges=c.join(',');pfRemember();pfLoadMatrix();return}

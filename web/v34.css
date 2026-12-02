@@ -565,3 +565,9 @@ tr.qzone th{text-align:left;padding:12px 6px 4px;font-weight:600;border-bottom:1
 .pf-mx td{min-width:64px}.pf-mx td.pf-c{color:var(--ink)}
 .pf-in{border:1px solid var(--line);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;background:var(--panel);color:var(--ink);min-width:0}
 .pf-scope .field{flex:0 1 auto}
+.pf-body{display:flex;flex-direction:column;gap:16px}
+.pf-combo{position:relative;display:flex;align-items:center}
+.pf-clear{position:absolute;right:6px;border:0;background:none;color:var(--ink3);font-size:16px;cursor:pointer;line-height:1}
+.pf-sug{position:absolute;top:calc(100% + 4px);left:0;z-index:50;min-width:100%;width:max-content;max-width:min(420px,90vw);max-height:340px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px #0002}
+.pf-opt{display:flex;flex-direction:column;padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--line2)}
+.pf-opt:hover,.pf-opt.on{background:var(--accent-soft)}.pf-opt .hint{font-size:12px}
