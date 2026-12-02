@@ -85,8 +85,8 @@ class ProfitSync(unittest.TestCase):
     def test_plan_recent_and_month_start(self):
         today = dt.date(2026, 12, 3)
         days = ps.plan_days(self.j, today)
-        self.assertEqual(days[:7], [dt.date(2026, 11, 26)+dt.timedelta(days=i) for i in range(7)])
-        self.assertEqual(len(days), 32)      # 最近 7 天（11-26~12-02）+ 11 月 1~25 日
+        self.assertEqual(days[:7], [dt.date(2026, 11, 24)+dt.timedelta(days=i) for i in range(7)])   # 截至 T-3
+        self.assertEqual(len(days), 30)      # 最近 7 天（11-24~11-30）+ 11 月 1~23 日
         self.j.save(dt.date(2026, 11, 1), {'status': 'done', 'fetchedAt': '2026-12-01T03:00'})
         self.j.save(dt.date(2026, 11, 2), {'status': 'done', 'fetchedAt': '2026-11-30T03:00'})
         days = ps.plan_days(self.j, today)
@@ -94,7 +94,7 @@ class ProfitSync(unittest.TestCase):
         self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 6))), 7)
         self.assertEqual(len(ps.plan_days(self.j, dt.date(2026, 12, 7))), 7)
         first = ps.plan_days(self.j, dt.date(2026, 12, 8))      # 8 日：12-01 前后的拉取都早于 8 日，整月重拉
-        self.assertEqual(len(first), 37); self.assertIn(dt.date(2026, 11, 1), first)
+        self.assertEqual(len(first), 35); self.assertIn(dt.date(2026, 11, 1), first)
         self.j.save(dt.date(2026, 11, 1), {'status': 'done', 'fetchedAt': '2026-12-08T03:00'})
         self.assertNotIn(dt.date(2026, 11, 1), ps.plan_days(self.j, dt.date(2026, 12, 10)))
         self.assertIn(dt.date(2026, 11, 1), ps.plan_days(self.j, dt.date(2026, 12, 11)))   # 回算后再拉
@@ -122,8 +122,8 @@ class ProfitSync(unittest.TestCase):
             ps.run(self._args(start='2026-09-01', end='2026-09-03', budget=1), today=dt.date(2026, 12, 1), platform=FakePlatform(data))
         self.assertIn('下轮继续', o.getvalue())
         self.j = ps.Journal(self.home)
-        with self.assertRaisesRegex(ps.SyncError, '日期范围'):
-            self.j.close(); ps.run(self._args(start='2026-12-01', end='2026-12-01'), today=dt.date(2026, 12, 1), platform=FakePlatform({}))
+        with self.assertRaisesRegex(ps.SyncError, 'T-3'):
+            self.j.close(); ps.run(self._args(start='2026-11-29', end='2026-11-29'), today=dt.date(2026, 12, 1), platform=FakePlatform({}))
         self.j = ps.Journal(self.home)
 
     def test_month_report(self):

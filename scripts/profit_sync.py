@@ -25,7 +25,8 @@ IGNORED = {'totalBillCount'}            # 明细里恒为空
 ADAPTER = '/api/data/site-send-profit-v2/'
 SITE_ID = 2325                          # 温州瑞安二部（siteCode 57731）
 PAGE = 5000
-RECENT = 7                              # 每天复拉最近 7 天
+RECENT = 7                              # 每天复拉最近 7 天（截至 T-3）
+LAG = 3                                 # 总部盈亏计算周期 T-3：T-2 之后的日期不拉
 MONTH_START_DAYS = 5                    # 每月 1~5 日补拉上月整月（等包月费）
 POLICY_RECALC_DAYS = (8, 11)            # 平台次月 10 日左右回算上月政策（日结 90%，回算补齐 10%）：8~10 日补拉一遍，11~12 日回算后再补拉一遍
 POLICY_RECALC_END = 12
@@ -175,11 +176,11 @@ def day_path(home, day): return home/'detail'/f'{day:%Y}'/f'{day:%m}'/f'{day}.pa
 
 
 def plan_days(journal, today, start=None, end=None):
-    """显式范围原样返回；否则最近 7 天 + 上月补拉：1~5 日补拉本月 1 日前拉取的上月日期，
+    """显式范围原样返回；否则截至 T-3 的最近 7 天 + 上月补拉：1~5 日补拉本月 1 日前拉取的上月日期，
     8~10 日补拉本月 8 日前拉取的、11~12 日补拉本月 11 日前拉取的上月日期（政策回算）。"""
     if start: return [start+dt.timedelta(days=i) for i in range((end-start).days+1)]
-    yesterday = today-dt.timedelta(days=1)
-    days = [yesterday-dt.timedelta(days=i) for i in range(RECENT)][::-1]
+    latest = today-dt.timedelta(days=LAG)
+    days = [latest-dt.timedelta(days=i) for i in range(RECENT)][::-1]
     first_pass, second_pass = POLICY_RECALC_DAYS
     cutoff = today.replace(day=1) if today.day <= MONTH_START_DAYS else \
         today.replace(day=second_pass) if second_pass <= today.day <= POLICY_RECALC_END else \
@@ -217,8 +218,8 @@ def run(args, today=None, platform=None):
     home = Path(args.home).expanduser()
     today = today or dt.datetime.now(SHANGHAI).date()
     start = dt.date.fromisoformat(args.start) if args.start else None
-    end = dt.date.fromisoformat(args.end) if args.end else (start and today-dt.timedelta(days=1))
-    if start and (end < start or end >= today): raise SyncError('日期范围无效（结束日需早于今天）')
+    end = dt.date.fromisoformat(args.end) if args.end else (start and today-dt.timedelta(days=LAG))
+    if start and (end < start or end > today-dt.timedelta(days=LAG)): raise SyncError(f'日期范围无效（结束日最晚 T-{LAG}，总部盈亏按 T-{LAG} 计算）')
     with process_lock(home):
         if platform is None:
             key = json.loads(Path(args.key_file).expanduser().read_text())['apiKey']
