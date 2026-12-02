@@ -1,0 +1,89 @@
+"""客户真实利润立方体：盈亏明细 ⨝ 出港账单的口径、补收合计、重量取数、过期重算、查询；只用合成数据。"""
+import datetime as dt
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+
+from v2.store import Warehouse
+from v2 import profit
+from scripts import profit_sync as ps
+from test_v37_profit_sync import FakePlatform, bill
+
+DAY = dt.date(2026, 10, 15)
+
+
+class Cube(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); root = Path(self.tmp.name)
+        self.wh = Warehouse(root/'v2'); self.home = root/'profit'; self.j = ps.Journal(self.home)
+        rows = [bill('test-a', DAY, income='5', cost='4', zc='0.2', accountUserName='test-客户甲', mainCustomerName='主甲', wayBillName='账号1',
+                     provinceName='广东', settleWeight='0.4', buyBillFeeCost='1.05', policyFee='-1.2', billFineFeePolicy='-1.0', transitFeePolicy='-0.2',
+                     transitFeeCost='1.5', deliveryFeeCost='2.0', valueAddedFeeIncome='0.5', valueAddedFeeCost='0.5'),
+                bill('test-b', DAY, income='3', cost='2.5', zc='0.2', accountUserName='test-客户甲', mainCustomerName='主甲', wayBillName='账号2',
+                     provinceName='广东', settleWeight='1.6', buyBillFeeCost='1.05', policyFee='-1', billFineFeePolicy='-1', transitFeePolicy='0',
+                     transitFeeCost='1.2', deliveryFeeCost='1.8', valueAddedFeeIncome='0', valueAddedFeeCost='0'),
+                bill('test-c', DAY, income='4', cost='3', zc='0.2', accountUserName='test-客户乙', mainCustomerName='主乙', wayBillName=None, wayBillCode='Z9',
+                     provinceName='新疆', settleWeight='12', buyBillFeeCost='1.05', policyFee='0', billFineFeePolicy='0', transitFeePolicy='0',
+                     transitFeeCost='1.4', deliveryFeeCost='1.6', valueAddedFeeIncome='0', valueAddedFeeCost='0')]
+        ps.process_day(FakePlatform({DAY: rows}, flow_zc='0.3'), self.home, DAY, self.j)
+        # 出港：a 有主行 + 补收行；b 有主行；c 无账单（用总部口径）
+        con = self.wh.con
+        for i, (wb, tr, dp, wf, w, st) in enumerate([('test-a', 1.0, 2.1, 0.1, 0.45, 1), ('test-a', 0.3, 0, 0, None, 2), ('test-b', 1.1, 1.9, 0.1, 1.5, 1),
+                                                       ('test-x', 9, 9, 0.1, 1, 1)]):
+            con.execute("INSERT INTO ship(id,waybill,day,transit,dispatch,waybill_fee,weight,state) VALUES (?,?,?,?,?,?,?,?)", [900+i, wb, DAY, tr, dp, wf, w, st])
+
+    def tearDown(self):
+        self.j.close()
+        if hasattr(self.wh, '_responses'): self.wh._responses.close()
+        self.wh.con.close(); self.tmp.cleanup()
+
+    def test_build_and_customers(self):
+        self.assertEqual(profit.stale_days(self.wh, self.wh.version(), DAY), [str(DAY)])
+        r = profit.refresh(self.wh, today=DAY); self.assertEqual((r['state'], r['rebuilt']), ('done', 1))
+        self.assertEqual(profit.stale_days(self.wh, self.wh.version(), DAY), [])
+        got = profit.customers(self.wh, {'from': '2026-10-01', 'to': '2026-10-31'})
+        rows = {r[3]: dict(zip(got['cols'], r)) for r in got['rows']}
+        self.assertEqual(got['days'], 1)
+        a, b, c = rows['账号1'], rows['账号2'], rows['Z9']
+        self.assertAlmostEqual(a['base'], 1.0+0.3+2.1+0.1)            # 主行 + 补收行
+        self.assertAlmostEqual(a['inc'], 4.5)                         # 不含增值收入
+        self.assertAlmostEqual(a['hq'], 3.5)                          # 不含增值成本
+        self.assertEqual((a['m'], c['m']), (1, 0))
+        self.assertAlmostEqual(c['base'], 1.4-0.2+1.6)                # 无账单：总部中转（扣包月费）+ 派费
+        self.assertAlmostEqual(a['zf'], 0.3); self.assertAlmostEqual(a['pol'], -1.2)
+        self.assertAlmostEqual(a['owf'], 0.1); self.assertIsNone(c['otr'])
+
+    def test_matrix_bands_and_weight_source(self):
+        profit.refresh(self.wh, today=DAY)
+        got = profit.matrix(self.wh, {'from': '2026-10-15', 'to': '2026-10-15', 'edges': [0.5, 1, 2, 10]})
+        cells = {(r[0], r[1]): dict(zip(got['cols'], r)) for r in got['rows']}
+        self.assertEqual(got['bands'], ['0-0.5', '0.5-1', '1-2', '2-10', '10以上'])
+        self.assertEqual(cells[('广东', 0)]['n'], 1)                  # 账单重量 0.45
+        self.assertEqual(cells[('广东', 2)]['n'], 1)                  # 账单 1.5（总部 1.6 也在 1-2）
+        self.assertEqual(cells[('新疆', 4)]['n'], 1)                  # 无账单用总部 12kg
+        one = profit.matrix(self.wh, {'from': '2026-10-15', 'to': '2026-10-15', 'l1': 'test-客户乙'})
+        self.assertEqual([r[0] for r in one['rows']], ['新疆'])
+
+    def test_restale_on_file_change_and_recent_ship_change(self):
+        profit.refresh(self.wh, today=DAY)
+        f = profit.detail_files(self.wh)[str(DAY)]
+        os.utime(f, (time.time()+5, time.time()+5))
+        self.assertEqual(profit.stale_days(self.wh, self.wh.version(), DAY), [str(DAY)])
+        profit.refresh(self.wh, today=DAY)
+        v = self.wh.version()+1
+        self.assertEqual(profit.stale_days(self.wh, v, DAY+dt.timedelta(days=10)), [str(DAY)])
+        self.assertEqual(profit.stale_days(self.wh, v, DAY+dt.timedelta(days=60)), [])   # 超出 45 天不因出港变化重算
+
+    def test_no_data_and_bad_range(self):
+        with self.assertRaisesRegex(ValueError, '尚无盈亏数据'):
+            profit.customers(self.wh, {'from': '2026-10-01', 'to': '2026-10-31'})
+        profit.refresh(self.wh, today=DAY)
+        with self.assertRaisesRegex(ValueError, '日期范围'):
+            profit.customers(self.wh, {'from': '2026-10-31', 'to': '2026-10-01'})
+        st = profit.status(self.wh)
+        self.assertEqual((st['days'], st['built'], st['stale']), (1, 1, 0))
+
+
+if __name__ == '__main__': unittest.main()

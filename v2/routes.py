@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import analytics, analysis, quotation, imports, responses
+from . import analytics, analysis, quotation, imports, responses, profit
 from .store import Warehouse
 
 _warehouse = None
@@ -33,7 +33,7 @@ def _handle(h, method, data_dir):
     route = u.path[len('/api/v2/'):]
     try:
         h.safe()
-        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export'}, 'POST': {'backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
+        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export','profit/status'}, 'POST': {'profit/customers','profit/matrix','profit/refresh','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
         if route not in allowed.get(method,set()):
             return h.reply({'error': '未找到'},404) or True
         wh = warehouse(data_dir)
@@ -50,6 +50,8 @@ def _handle(h, method, data_dir):
                 return h.reply(wh.jobs.get(q.get('id'), {'state': 'error', 'message': '任务不存在'})) or True
             if route == 'raw':
                 return h.reply(wh.raw(q['id'])) or True
+            if route == 'profit/status':
+                return h.reply(profit.status(wh)) or True
             if route == 'batches':
                 return h.reply(imports.listing(wh)) or True
             if route == 'quotes' and q.get('schema')=='v3':
@@ -81,6 +83,9 @@ def _handle(h, method, data_dir):
         if route=='backup':
             from .operations import backup, maintain
             return h.reply(maintain(wh) if req.get('maintain') else backup(wh)) or True
+        if route=='profit/customers':return h.reply(profit.customers(wh,req)) or True
+        if route=='profit/matrix':return h.reply(profit.matrix(wh,req)) or True
+        if route=='profit/refresh':return h.reply(profit.start_refresh(wh)) or True
         if route=='batches/start':return h.reply(imports.create(wh,req)) or True
         if route=='batches/finish':return h.reply(imports.finish(wh,req)) or True
         if route=='batches/reconcile':return h.reply(imports.reconcile(wh,req)) or True
