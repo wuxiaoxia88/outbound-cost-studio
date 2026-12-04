@@ -54,13 +54,13 @@ function cqBaseCosts(){if(CQ.target!=='new'||CQ.mix==='ref')return CQ.costs;retu
 function cqEstimate(t){const costs=cqBaseCosts();if(!costs||!CQ.costs)return null;const cells=cqCells(t,costs);
   for(const src of [CQ.costs,CQ.typeCosts,CQ.refCosts,CQ.allCosts])if(src&&!src.cells)src.cells=cqCells(t,src);
   const isNew=CQ.target==='new',mixN=[...cells.values()].reduce((s,a)=>s+a.n,0),scale=isNew&&mixN?(+CQ.newDaily||0)*30/mixN:1;
-  const pub=costs.pub||0,days=Math.max(1,(pfDay(CQ.cust.periods[CQ.period].to)-pfDay(CQ.cust.periods[CQ.period].from))/864e5+1),bands=cqBands(t),rows=[];
+  const pub=costs.pub||0,op=costs.op||0,days=Math.max(1,(pfDay(CQ.cust.periods[CQ.period].to)-pfDay(CQ.cust.periods[CQ.period].from))/864e5+1),bands=cqBands(t),rows=[];
   t.zones.forEach((z,zi)=>{for(const b of [...bands.filter(b=>cqPriceOf(z,b)!=null),...(cqTail(z)?['tail']:[])]){const key=zi+'|'+(b==='tail'?'tail':cqBandKey(b)),a=cells.get(key);if(!a||!a.n)continue;
-    const pol=cqPolicyOf(key,a),cur=b==='tail'?a.price/a.n:cqPriceOf(z,b),cost=pol==null?null:(a.base+a.bb+a.zc)/a.n+pol+pub;
+    const pol=cqPolicyOf(key,a),cur=b==='tail'?a.price/a.n:cqPriceOf(z,b),cost=pol==null?null:(a.base+a.bb+a.zc)/a.n+pol+op+pub;
     const edit=CQ.edits[key],sug=cost==null?null:cqSuggest(cost),neu=edit!=null&&edit!==''?+edit:cur;
     rows.push({key,zone:z.name,provs:z.provinces,band:b==='tail'?'续重段（平均）':cqBandLabel(b),n:a.n*scale,cur,cost,pol,sug,neu,edited:edit!=null&&edit!==''})}});
   const tot=rows.reduce((s,r)=>({n:s.n+r.n,cur:s.cur+(r.cost==null?0:(r.cur-r.cost)*r.n),neu:s.neu+(r.cost==null?0:(r.neu-r.cost)*r.n),delta:s.delta+(r.neu-r.cur)*r.n}),{n:0,cur:0,neu:0,delta:0});
-  return {rows,tot,days:isNew?30:days,pub,isNew}}
+  return {rows,tot,days:isNew?30:days,pub,op,isNew}}
 
 // ---------- 报价草稿 ----------
 function cqFinalTable(t,e){const byKey=new Map(e.rows.map(r=>[r.key,r]));
@@ -128,7 +128,7 @@ function cqEstimatePanel(t){const e=cqEstimate(t);if(!CQ.costs)return '<p class=
    <div class="field"><span class="lab">保存为草稿</span><span style="display:flex;gap:6px"><input class="pf-in" id="cqDraftTitle" value="${esc(CQ.draftTitle)}" placeholder="如 2027 年调价方案" style="width:170px">${btn('保存','data-cqsave')}</span></div></div>`;
   const per=v=>v==null?'<span class="hint">—</span>':f3(v);
   if(!e)return ctl+'<p class="hint" role="status">正在读取参考数据…</p>';
-  return ctl+`<p class="hint">${e.isNew?`新客户按 ${int(CQ.newDaily)} 票/天、30 天折算件量，各格占比取${{ref:'本客户',type:'同类客户',all:'全网点'}[CQ.mix]}；`:''}成本底线 = 出港实扣（或无账单件按总部口径）+ 面单成本 + 包月费（按票数）+ 政策 + 公共成本 ${f3(e.pub)} 元/票；重量为总部结算重量；${e.isNew?'件量为每月':'本时段 '+Math.round(e.days)+' 天'}。续重段按平均单价测算。</p>
+  return ctl+`<p class="hint">${e.isNew?`新客户按 ${int(CQ.newDaily)} 票/天、30 天折算件量，各格占比取${{ref:'本客户',type:'同类客户',all:'全网点'}[CQ.mix]}；`:''}成本底线 = 出港实扣（或无账单件按总部口径）+ 面单成本 + 包月费（按票数）+ 政策 + 线下操作成本 ${f3(e.op)} 元/票 + 公共成本 ${f3(e.pub)} 元/票；重量为总部结算重量；${e.isNew?'件量为每月':'本时段 '+Math.round(e.days)+' 天'}。续重段按平均单价测算。</p>
   <div class="tw pf-scroll"><table class="list"><thead><tr><th>分区</th><th>重量段</th><th>票数</th><th>占比</th><th>当前价</th><th>单票政策</th><th>成本底线</th><th>当前单票利润</th><th>建议价</th><th>新报价</th><th>新单票利润</th><th>利润变化（${e.isNew?'每月':'本时段'}）</th></tr></thead><tbody>
   ${e.rows.map(r=>`<tr><td title="${esc(r.provs.join('、'))}">${esc(r.zone)}</td><td>${esc(r.band)}</td><td class="num">${int(r.n)}</td><td class="num">${pct(e.tot.n?r.n/e.tot.n:0)}</td><td class="num">${f3(r.cur)}</td><td class="num">${per(r.pol)}</td><td class="num">${per(r.cost)}</td>
    <td class="num ${r.cost!=null&&r.cur-r.cost<0?'up':''}">${r.cost==null?'—':f3(r.cur-r.cost)}</td><td class="num">${per(r.sug)}</td>

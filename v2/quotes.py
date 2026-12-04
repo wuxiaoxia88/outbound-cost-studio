@@ -309,13 +309,15 @@ def costs(wh, req):
         try:
             cur = c.execute(_cells_sql(_detail(wh, a, b), ' AND '.join(where)), args)
             cols = [d[0] for d in cur.description]; rows = cur.fetchall()
-            try: rates = profit.pub_rates(c, profit._cube(wh), profit.params(wh)['items'], a, b)
-            except ValueError: rates = {}                       # 立方体尚未生成：公共成本按 0
+            items = profit.params(wh)['items']
+            try: cube = profit._cube(wh); rates, oprates = (profit.pub_rates(c, cube, items, a, b, k) for k in ('pub', 'op'))
+            except ValueError: rates, oprates = {}, {}          # 立方体尚未生成：公共成本、线下操作成本按 0
         finally: c.close()
     n = sum(r[cols.index('n')] for r in rows)
-    w = sum(x['n'] for x in rates.values())                     # 跨月时按各月网点票数加权
-    pub1 = sum(x['rate']*x['n'] for x in rates.values())/w if w else 0.0
-    return {'cols': cols, 'rows': [list(r) for r in rows], 'pub': pub1, 'tickets': n}
+    def per(rs):                                                # 跨月时按各月网点票数加权
+        w = sum(x['n'] for x in rs.values())
+        return sum(x['rate']*x['n'] for x in rs.values())/w if w else 0.0
+    return {'cols': cols, 'rows': [list(r) for r in rows], 'pub': per(rates), 'op': per(oprates), 'tickets': n}
 
 
 # ---------- 报价草稿：测算改价后保存的版本（quotes/drafts.json，全站共用） ----------

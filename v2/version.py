@@ -1,3 +1,3 @@
 """Application release identity; data revisions are separate."""
-VERSION = "3.11.2"
+VERSION = "3.12.0"
 RELEASED = "2026-12-04"

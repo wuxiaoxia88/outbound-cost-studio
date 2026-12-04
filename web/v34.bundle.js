@@ -809,15 +809,16 @@ document.addEventListener('keydown',e=>{if(e.target.id!=='custSearch')return;if(
 const PF={status:null,from:null,to:null,preset:null,data:null,mx:null,sel:null,metric:'net',open:new Set(),sort:'net',desc:true,q:'',type:'',
   loading:false,mxLoading:false,error:null,seq:0,mxSeq:0,
   zc:'ticket',biz:'all',params:null,pubOpen:false,pubDraft:null,pubSaving:false,oldPub:0,tiers:'500,1000,3000,5000,10000',ptiers:'0,0.1,0.3',edges:'0.5,1,2,3,5,10'};
-const PF_KEYS=['n','m','inc','base','otr','odp','owf','bb','zc','zf','pol','bfp','tfp','hq','wt','pub'];
+const PF_KEYS=['n','m','inc','base','otr','odp','owf','bb','zc','zf','pol','bfp','tfp','hq','wt','pub','op'];
 // 公共成本存服务端（全站共用）；本机只记显示偏好。旧版本机的“公共成本 元/票”留作迁移提示。
 try{const p=JSON.parse(localStorage.getItem('cost-studio-profit')||'{}');for(const k of ['zc','biz','tiers','ptiers','edges','metric'])if(p[k]!=null)PF[k]=p[k];PF.oldPub=+p.pub||0}catch{}
 function pfRemember(){try{localStorage.setItem('cost-studio-profit',JSON.stringify({zc:PF.zc,biz:PF.biz,tiers:PF.tiers,ptiers:PF.ptiers,edges:PF.edges,metric:PF.metric}))}catch{}}
 const pfAdd=(a,r)=>{for(const k of PF_KEYS)a[k]=(a[k]||0)+(+r[k]||0);return a};
 const pfZc=a=>PF.zc==='ticket'?a.zc:PF.zc==='flow'?a.zf:0;
-function pfCalc(a){const z=pfZc(a),sys=a.base+a.bb+z+a.pol,pub=a.pub||0,n=a.n||1;
-  return {...a,zcs:z,sys,pub,cost:sys+pub,gross:a.inc-sys,net:a.inc-sys-pub,hqGross:a.inc-(a.hq-a.zc+z),
-    inc1:a.inc/n,cost1:(sys+pub)/n,pol1:a.pol/n,net1:(a.inc-sys-pub)/n,gap1:(sys-(a.hq-a.zc+z))/n}}
+// 真实成本 = 线上（系统）成本 + 线下操作成本 + 公共成本；毛利 = 收入 − 线上成本；纯利再扣线下操作和公共成本。
+function pfCalc(a){const z=pfZc(a),sys=a.base+a.bb+z+a.pol,pub=a.pub||0,op=a.op||0,n=a.n||1,cost=sys+op+pub;
+  return {...a,zcs:z,sys,pub,op,cost,gross:a.inc-sys,net:a.inc-cost,hqGross:a.inc-(a.hq-a.zc+z),
+    inc1:a.inc/n,cost1:cost/n,pol1:a.pol/n,op1:op/n,net1:(a.inc-cost)/n,gap1:(sys-(a.hq-a.zc+z))/n}}
 const pfCuts=s=>String(s).split(/[,，\s]+/).map(Number).filter(x=>Number.isFinite(x)).sort((a,b)=>a-b);
 function pfTier(d,c){if(!c.length)return '全部';for(let i=0;i<c.length;i++)if(d<=c[i])return `${i?c[i-1]:0}~${c[i]}`;return `>${c[c.length-1]}`}
 function pfTierOrder(c){return c.length?[...c.map((x,i)=>`${i?c[i-1]:0}~${x}`),`>${c[c.length-1]}`]:['全部']}
@@ -884,21 +885,24 @@ function pfPick(i){const x=PF.sug?.[i];if(!x)return;
 const PF_BIZ=[['all','全部','总部盈亏明细的全部件'],['nodirect','不含直链件','去掉集团直链件、散件直链件（没有出港账单，收入成本接近 0）'],['own','只看本网点的件','与平台「结算对象毛利」同口径']];
 const pfBizLabel=()=>PF_BIZ.find(x=>x[0]===PF.biz)?.[1]||'全部';
 const pfPubItems=()=>PF.params?.items||[];
+const PF_KIND={op:'线下操作成本',pub:'公共成本'};
 function pfPubLabel(){if(!pfPubItems().some(i=>i.enabled))return PF.params?'未设置 · 添加':'读取中';
-  if(!PF.data)return '编辑';const a=PF.data.rows.reduce(pfAdd,{});return `单票 ${f3(a.n?a.pub/a.n:0)} 元 · 编辑`}
-const pfNewItem=(name='',mode='ticket',amount=0)=>({id:'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name,mode,amount,enabled:true,start:null,end:null,note:''});
-function pfPubEditor(){const d=PF.pubDraft,r=PF.data?.pubRates||{},p=PF.params||{};
+  if(!PF.data)return '编辑';const a=PF.data.rows.reduce(pfAdd,{});return `操作 ${f3(a.n?a.op/a.n:0)} · 公共 ${f3(a.n?a.pub/a.n:0)} 元/票 · 编辑`}
+const pfNewItem=(name='',mode='ticket',amount=0,kind='pub')=>({id:'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name,kind,mode,amount,enabled:true,start:null,end:null,note:''});
+function pfPubEditor(){const d=PF.pubDraft,p=PF.params||{};
   const row=(x,i)=>`<tr data-pfi="${i}"><td><input type="checkbox" class="pfp" data-k="enabled" ${x.enabled?'checked':''} aria-label="启用"></td>
+   <td><select class="btn pfp" data-k="kind" aria-label="类别">${opt('op',x.kind==='op','线下操作成本')}${opt('pub',(x.kind||'pub')==='pub','公共成本')}</select></td>
    <td><input class="pf-in pfp" data-k="name" value="${esc(x.name)}" placeholder="如 操作成本、房租、人工" style="width:150px"></td>
    <td><select class="btn pfp" data-k="mode">${opt('ticket',x.mode==='ticket','元/票')}${opt('month',x.mode==='month','每月固定额（元）')}</select></td>
    <td><input class="pf-in pf-num pfp" data-k="amount" type="number" step="0.01" min="0" value="${x.amount}" style="width:110px"></td>
    <td><input class="pf-in pfp" data-k="start" type="month" value="${x.start||''}"></td><td><input class="pf-in pfp" data-k="end" type="month" value="${x.end||''}"></td>
    <td><input class="pf-in pfp" data-k="note" value="${esc(x.note||'')}" style="width:140px"></td><td>${btn('删除','data-pfpdel="'+i+'"')}</td></tr>`;
-  const rates=Object.entries(r).map(([ym,x])=>`${ym}：元/票项 ${f3(x.ticket)}${x.fixed?` + 固定额 ${int(x.fixed)} 元 × ${x.days} 天/当月天数 ÷ ${int(x.n)} 票`:''} = <b>${f3(x.rate)}</b> 元/票`).join('<br>');
-  return `<section class="panel pf-pub" aria-label="公共成本设置"><div class="panel-head"><h2>公共成本</h2><span class="hint">保存后所有人看到同一组参数${p.updated?` · 最近修改 ${esc(p.updated.replace('T',' ').slice(0,16))}`:''}</span></div>
+  const line=(label,r)=>Object.entries(r||{}).filter(([,x])=>x.rate).map(([ym,x])=>`${label} ${ym}：元/票项 ${f3(x.ticket)}${x.fixed?` + 固定额 ${int(x.fixed)} 元 × ${x.days} 天/当月天数 ÷ ${int(x.n)} 票`:''} = <b>${f3(x.rate)}</b> 元/票`);
+  const rates=[...line('线下操作成本',PF.data?.opRates),...line('公共成本',PF.data?.pubRates)].join('<br>');
+  return `<section class="panel pf-pub" aria-label="线下操作成本与公共成本设置"><div class="panel-head"><h2>线下操作成本与公共成本</h2><span class="hint">保存后所有人看到同一组参数${p.updated?` · 最近修改 ${esc(p.updated.replace('T',' ').slice(0,16))}`:''}</span></div>
    ${PF.oldPub&&!pfPubItems().length?`<p class="hint">本机旧版设置过公共成本 ${PF.oldPub} 元/票，已预填为第一项，保存后生效。</p>`:''}
-   <div class="tw"><table class="list"><thead><tr><th>启用</th><th>项目</th><th>计算方式</th><th>金额</th><th>开始月份</th><th>结束月份</th><th>备注</th><th></th></tr></thead><tbody>${d.map(row).join('')||'<tr><td colspan="8" class="hint">还没有项目</td></tr>'}</tbody></table></div>
-   <p class="hint">元/票：每票直接加。每月固定额：按该月已有数据的天数折算后，平摊到网点该月全部票数（含所有结算对象）。开始、结束月份留空表示一直有效。</p>
+   <div class="tw"><table class="list"><thead><tr><th>启用</th><th>类别</th><th>项目</th><th>计算方式</th><th>金额</th><th>开始月份</th><th>结束月份</th><th>备注</th><th></th></tr></thead><tbody>${d.map(row).join('')||'<tr><td colspan="9" class="hint">还没有项目</td></tr>'}</tbody></table></div>
+   <p class="hint">线下操作成本默认综合 0.3 元/票（取件、操作、客服、建包等），可改金额、按月份分段或停用。元/票：每票直接加。每月固定额：按该月已有数据的天数折算后，平摊到网点该月全部票数（含所有结算对象）。开始、结束月份留空表示一直有效。</p>
    ${rates?`<p class="hint">当前日期范围：<br>${rates}</p>`:''}
    <div class="pf-pub-act">${btn('添加项目','data-pfpadd')}<button class="btn primary" data-pfpsave ${PF.pubSaving?'disabled':''}>${PF.pubSaving?'正在保存…':'保存'}</button>${btn('取消','data-pfpub')}</div></section>`}
 function pfPubToggle(){PF.pubOpen=!PF.pubOpen;
@@ -909,7 +913,7 @@ async function pfPubSave(){const items=PF.pubDraft.map(x=>({...x,name:x.name.tri
   if(bad){toast(!bad.name?'每个项目都要填名称':!(bad.amount>=0)?`「${bad.name}」金额须为非负数`:`「${bad.name}」结束月份早于开始月份`);return}
   PF.pubSaving=true;render();
   try{PF.params=await api('profit/params',{items,expectedVersion:PF.params?.version??0});PF.pubOpen=false;PF.pubSaving=false;
-    if(PF.oldPub){PF.oldPub=0;pfRemember()}toast('公共成本已保存，全站生效');pfLoad()}
+    if(PF.oldPub){PF.oldPub=0;pfRemember()}toast('线下操作成本与公共成本已保存，全站生效');pfLoad()}
   catch(e){PF.pubSaving=false;render();toast(e.message)}}
 document.addEventListener('change',e=>{if(st.page!=='profit'||!e.target.classList.contains('pfp'))return;const t=e.target,i=+t.closest('[data-pfi]').dataset.pfi,x=PF.pubDraft[i];
   x[t.dataset.k]=t.type==='checkbox'?t.checked:t.value});
@@ -919,17 +923,17 @@ function pfScope(){const s=PF.status,types=PF.data?[...new Set(PF.data.rows.map(
    ${PF.preset==='custom'?`<div class="date-fields"><label>开始 <input type="date" id="pfFrom" value="${PF.from||''}" min="${s?.from||''}" max="${s?.to||''}"></label><label>结束 <input type="date" id="pfTo" value="${PF.to||''}" min="${s?.from||''}" max="${s?.to||''}"></label></div>`:''}</div>
   <div class="field"><span class="lab">件范围</span><div class="seg">${PF_BIZ.map(([k,v,t])=>`<button data-pfbiz="${k}" aria-pressed="${PF.biz===k}" title="${t}">${v}</button>`).join('')}</div></div>
   <div class="field"><span class="lab">包月费分摊</span><div class="seg">${[['ticket','按票数'],['flow','按流向重量段'],['none','不分摊']].map(([k,v])=>`<button data-pfzc="${k}" aria-pressed="${PF.zc===k}">${v}</button>`).join('')}</div></div>
-  <div class="field"><span class="lab">公共成本（全站共用）</span>${btn(pfPubLabel(),'data-pfpub aria-expanded="'+PF.pubOpen+'"')}</div>
+  <div class="field"><span class="lab">线下操作 / 公共成本（全站共用）</span>${btn(pfPubLabel(),'data-pfpub aria-expanded="'+PF.pubOpen+'"')}</div>
   <div class="field"><span class="lab">结算对象类型</span><select id="pfType" class="btn">${opt('',!PF.type,'全部类型')}${types.map(t=>opt(t,PF.type===t,t)).join('')}</select></div>
   <div class="field"><span class="lab">搜索客户</span><div class="pf-combo"><input class="pf-in" id="pfQ" style="width:240px" value="${esc(PF.q)}" placeholder="输入结算对象 / 主客户 / 面单账号" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="pfSug" aria-autocomplete="list">${PF.q?'<button class="pf-clear" data-pfclear aria-label="清除搜索">×</button>':''}<div id="pfSug" class="pf-sug" role="listbox" hidden></div></div></div>
   <div class="field act-field">${btn('导出 Excel','data-pfexport '+(PF.data?'':'disabled'))}</div>
   <span role="status" class="hint" style="margin-left:auto">${PF.loading?'正在更新…':PF.data?`${esc(PF.data.from||PF.from)} 至 ${esc(PF.data.to||PF.to)} · ${PF.data.days} 天`:''}</span></div></section>`}
 function pfNotes(all){const s=PF.status,sync=s?.sync||{};
-  return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值，负数为补贴）+ 公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。</p>
+  return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值，负数为补贴）+ 线下操作成本 + 公共成本。毛利只扣线上成本，纯利再扣线下操作成本和公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。</p>
   <p class="hint">盈亏数据按总部 T-3 周期同步${sync.finished?`，最近一次 ${esc(String(sync.finished).slice(0,16).replace('T',' '))}`:''}${s?.stale?` · ${s.stale} 天待重算 ${btn('立即重算','data-pfrefresh')}`:''}${pfPolicyPending()?' · <span class="badge warn">所选月份政策未回算</span> 部分政策日结 90%，次月 10 日左右回算补齐':''}${all.n&&all.m<all.n?` · ${int(all.n-all.m)} 票无出港账单（按总部口径）`:''}${PF.data?.biz?.length?` · 件类型：${PF.data.biz.map(([k,n])=>esc(k||'（空）')+' '+int(n)).join('、')}${PF.biz!=='all'?`（当前：${pfBizLabel()}）`:''}`:''}</p></section>`}
 function pfKpis(a,days){const per=v=>a.n?v/a.n:0,k=(label,v,sub,cls='')=>`<div class="kpi"><span class="k">${label}</span><span class="v num ${cls}">${v}</span><span class="s">${sub}</span></div>`;
   return `<section class="kpis pf-kpis">${k('票数',int(a.n),'日均 '+int(a.n/days))}${k('收入（不含增值）',int(a.inc),'单票 '+f3(per(a.inc)))}${k('真实成本',int(a.cost),'单票 '+f3(per(a.cost)))}${k('其中政策补贴',int(a.pol),'单票 '+f3(per(a.pol)))}
-  ${k('毛利',int(a.gross),'单票 '+f3(per(a.gross)),pfCls(a.gross))}${k('纯利（扣公共成本）',int(a.net),'单票 '+f3(per(a.net)),pfCls(a.net))}${k('总部口径毛利',int(a.hqGross),'真实比总部 '+signed(per(a.gross-a.hqGross)))}${k('有出港账单',pct(a.n?a.m/a.n:0),int(a.n-a.m)+' 票用总部口径')}</section>`}
+  ${k('毛利',int(a.gross),'单票 '+f3(per(a.gross)),pfCls(a.gross))}${k('纯利（扣线下操作、公共成本）',int(a.net),'单票 '+f3(per(a.net)),pfCls(a.net))}${k('总部口径毛利',int(a.hqGross),'真实比总部 '+signed(per(a.gross-a.hqGross)))}${k('有出港账单',pct(a.n?a.m/a.n:0),int(a.n-a.m)+' 票用总部口径')}</section>`}
 function pfTierPanel(cust,all){const c=pfCuts(PF.tiers),pc=pfCuts(PF.ptiers);
   const table=(groups,order,label)=>`<table class="list"><thead><tr><th>${label}</th><th>客户数</th><th>票数</th><th>占比</th><th>单票成本</th><th>单票纯利</th><th>纯利</th></tr></thead><tbody>${order.filter(k=>groups.has(k)).map(k=>{const g=groups.get(k),x=pfCalc(g);return `<tr><td><span class="badge">${esc(k)}</span></td><td class="num">${g.c}</td><td class="num">${int(x.n)}</td><td class="num">${pct(all.n?x.n/all.n:0)}</td><td class="num">${f3(x.cost1)}</td><td class="num ${pfCls(x.net)}">${f3(x.net1)}</td><td class="num ${pfCls(x.net)}">${int(x.net)}</td></tr>`}).join('')}</tbody></table>`;
   const grp=fn=>{const m=new Map();for(const x of cust){const k=fn(x);const g=m.get(k)||{c:0};g.c++;pfAdd(g,x);m.set(k,g)}return m};
@@ -938,7 +942,7 @@ function pfTierPanel(cust,all){const c=pfCuts(PF.tiers),pc=pfCuts(PF.ptiers);
    <div class="pf-tierin"><label>利润（单票纯利，元）<input class="pf-in" id="pfPTiers" value="${esc(PF.ptiers)}"></label></div>${table(grp(x=>pfPTier(x.net1,pc)),pfPTierOrder(pc),'单票纯利')}</div>`}
 function pfMix(list){const rows=PF.sel?list.filter(r=>r.l1===PF.sel):list,a=pfCalc(rows.reduce(pfAdd,{})),n=a.n||1;
   const unm=a.base-((a.otr||0)+(a.odp||0));
-  const parts=[['出港中转费',a.otr],['出港派费',a.odp],['无账单件 中转+派费',unm],['面单成本（含面单加价 0.1）',a.bb],['包月费',a.zcs],['面单政策',a.bfp],['中转及其他政策',a.pol-a.bfp],['公共成本',a.pub]];
+  const parts=[['出港中转费',a.otr],['出港派费',a.odp],['无账单件 中转+派费',unm],['面单成本（含面单加价 0.1）',a.bb],['包月费',a.zcs],['面单政策',a.bfp],['中转及其他政策',a.pol-a.bfp],['线下操作成本',a.op],['公共成本',a.pub]];
   const mx=Math.max(...parts.map(p=>Math.abs((p[1]||0)/n)),.01);
   return `<div class="panel"><div class="panel-head"><h2>单票成本构成</h2><span class="hint">${esc(PF.sel||'当前筛选全部客户')}${PF.sel?' '+btn('看全部','data-pfsel=""'):''}</span></div>
   <table class="list pf-mix"><tbody>${parts.map(([l,v])=>{const p=(v||0)/n;return `<tr><td>${l}</td><td style="width:45%"><i class="pf-bar ${p<0?'neg':''}" style="width:${Math.abs(p)/mx*100}%"></i></td><td class="num">${f3(p)}</td></tr>`}).join('')}
@@ -952,7 +956,7 @@ function pfCustomers(list,cust,days){const c=pfCuts(PF.tiers);
   for(const x of cust.slice().sort(sorter)){const rows=list.filter(r=>r.l1===x.key),id='1|'+x.key;body+=line(x,1,id,true);
     if(PF.open.has(id))for(const y of sub(rows,'l2').sort(sorter)){const id2=id+'|'+y.key;body+=line(y,2,id2,true);
       if(PF.open.has(id2))for(const z of sub(rows.filter(r=>(r.l2||'')===y.key),'l3').sort(sorter))body+=line(z,3,'',false)}}
-  return `<section class="panel"><div class="panel-head"><h2>客户真实利润</h2><span class="hint">结算对象 → 主客户 → 面单账号；▸ 展开，点结算对象看成本构成和流向 × 重量段；较总部单票成本 = 真实成本（不含公共成本）− 总部口径成本</span></div>
+  return `<section class="panel"><div class="panel-head"><h2>客户真实利润</h2><span class="hint">结算对象 → 主客户 → 面单账号；▸ 展开，点结算对象看成本构成和流向 × 重量段；较总部单票成本 = 线上成本（不含线下操作、公共成本）− 总部口径成本</span></div>
   <div class="tw pf-scroll"><table class="list pf-cust"><thead><tr>${cols.map(([k,l])=>`<th><button class="linkish" data-pfsort="${k}">${l}${PF.sort===k?(PF.desc?' ↓':' ↑'):''}</button></th>`).join('')}</tr></thead><tbody>${body||'<tr><td colspan="10" class="hint">没有符合条件的客户</td></tr>'}</tbody></table></div></section>`}
 function pfMatrix(){const m=PF.mx,title=`流向 × 重量段 · ${esc(PF.sel||(PF.type?PF.type:'全部客户'))}`;
   const controls=`<div class="seg">${[['net','单票纯利'],['cost','单票真实成本'],['inc','单票收入'],['pol','单票政策'],['n','票数']].map(([k,v])=>`<button data-pfmetric="${k}" aria-pressed="${PF.metric===k}">${v}</button>`).join('')}</div><label class="hint">重量段 <input class="pf-in" id="pfEdges" value="${esc(PF.edges)}" style="width:150px"> kg</label>`;
@@ -973,15 +977,15 @@ function pfMatrix(){const m=PF.mx,title=`流向 × 重量段 · ${esc(PF.sel||(P
    ${provs.map(([p,a])=>`<tr><td>${esc(p||'（空）')}</td>${Array.from({length:nb},(_,i)=>td(cell.get(p+'|'+i))).join('')}${td(a)}<td class="num">${int(a.n)}</td></tr>`).join('')}</tbody></table></div></section>`}
 function pfExport(){const q=PF.q.trim(),list=PF.data.rows.filter(r=>(!PF.type||r.t===PF.type)&&(!q||[r.l1,r.l2,r.l3].some(x=>(x||'').includes(q)))),days=PF.data.days||1;
   const r2=v=>Math.round((v||0)*100)/100,r4=v=>Math.round((v||0)*1e4)/1e4,unm=c=>c.base-((c.otr||0)+(c.odp||0));
-  const cols=['票数','日均票','有出港账单票数','收入（不含增值）','出港中转费','出港派费','无账单件中转+派费','面单成本（含面单加价）','包月费','面单政策','中转及其他政策','公共成本','真实成本','毛利','纯利','单票收入','单票真实成本','单票政策','单票纯利','总部口径成本（同包月费模式）'];
-  const vals=c=>[c.n,r2(c.n/days),c.m,r2(c.inc),r2(c.otr),r2(c.odp),r2(unm(c)),r2(c.bb),r2(c.zcs),r2(c.bfp),r2(c.pol-c.bfp),r2(c.pub),r2(c.cost),r2(c.gross),r2(c.net),r4(c.inc1),r4(c.cost1),r4(c.pol1),r4(c.net1),r2(c.hq-c.zc+c.zcs)];
+  const cols=['票数','日均票','有出港账单票数','收入（不含增值）','出港中转费','出港派费','无账单件中转+派费','面单成本（含面单加价）','包月费','面单政策','中转及其他政策','线下操作成本','公共成本','真实成本','毛利','纯利','单票收入','单票真实成本','单票政策','单票纯利','总部口径成本（同包月费模式）'];
+  const vals=c=>[c.n,r2(c.n/days),c.m,r2(c.inc),r2(c.otr),r2(c.odp),r2(unm(c)),r2(c.bb),r2(c.zcs),r2(c.bfp),r2(c.pol-c.bfp),r2(c.op),r2(c.pub),r2(c.cost),r2(c.gross),r2(c.net),r4(c.inc1),r4(c.cost1),r4(c.pol1),r4(c.net1),r2(c.hq-c.zc+c.zcs)];
   const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{t:r.t,l1:r.l1};pfAdd(a,r);L1.set(r.l1,a)}
   const cuts=pfCuts(PF.tiers),pc=pfCuts(PF.ptiers);
   const l1=[...L1.values()].map(a=>({a,c:pfCalc(a)})).sort((x,y)=>y.c.n-x.c.n);
   const all=pfCalc(list.reduce(pfAdd,{}));
   const sheets=[{name:'说明',headers:['项目','内容'],rows:[['日期（揽收）',`${PF.data.from||PF.from} 至 ${PF.data.to||PF.to}（${days} 天）`],['件范围',pfBizLabel()],['包月费分摊',{ticket:'按票数',flow:'按流向重量段',none:'不分摊'}[PF.zc]],
-     ['结算对象类型',PF.type||'全部'],['搜索',q||'无'],['公共成本',pfPubItems().filter(i=>i.enabled).map(i=>`${i.name} ${i.amount}${i.mode==='ticket'?' 元/票':' 元/月'}${i.start||i.end?`（${i.start||'…'}~${i.end||'…'}）`:''}`).join('；')||'未设置'],
-     ['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值）+ 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计'],
+     ['结算对象类型',PF.type||'全部'],['搜索',q||'无'],['线下操作成本与公共成本',pfPubItems().filter(i=>i.enabled).map(i=>`${PF_KIND[i.kind||'pub']}·${i.name} ${i.amount}${i.mode==='ticket'?' 元/票':' 元/月'}${i.start||i.end?`（${i.start||'…'}~${i.end||'…'}）`:''}`).join('；')||'未设置'],
+     ['线下操作成本（本范围单票）',r4(all.n?all.op/all.n:0)],['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值）+ 线下操作成本 + 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计'],
      ['票数',all.n],['真实成本',r2(all.cost)],['纯利',r2(all.net)],['导出时间',new Date().toLocaleString('zh-CN')]]},
    {name:'结算对象',headers:['结算对象类型','结算对象','规模档（日均票）','利润档（单票纯利）',...cols],rows:l1.map(({a,c})=>[a.t,a.l1,pfTier(c.n/days,cuts),pfPTier(c.net1,pc),...vals(c)])},
    {name:'面单账号明细',headers:['结算对象类型','结算对象','主客户','面单账号',...cols],rows:list.map(r=>{const c=pfCalc(r);return [r.t,r.l1,r.l2,r.l3,...vals(c)]}).sort((x,y)=>y[4]-x[4])}];
@@ -1093,13 +1097,13 @@ function cqBaseCosts(){if(CQ.target!=='new'||CQ.mix==='ref')return CQ.costs;retu
 function cqEstimate(t){const costs=cqBaseCosts();if(!costs||!CQ.costs)return null;const cells=cqCells(t,costs);
   for(const src of [CQ.costs,CQ.typeCosts,CQ.refCosts,CQ.allCosts])if(src&&!src.cells)src.cells=cqCells(t,src);
   const isNew=CQ.target==='new',mixN=[...cells.values()].reduce((s,a)=>s+a.n,0),scale=isNew&&mixN?(+CQ.newDaily||0)*30/mixN:1;
-  const pub=costs.pub||0,days=Math.max(1,(pfDay(CQ.cust.periods[CQ.period].to)-pfDay(CQ.cust.periods[CQ.period].from))/864e5+1),bands=cqBands(t),rows=[];
+  const pub=costs.pub||0,op=costs.op||0,days=Math.max(1,(pfDay(CQ.cust.periods[CQ.period].to)-pfDay(CQ.cust.periods[CQ.period].from))/864e5+1),bands=cqBands(t),rows=[];
   t.zones.forEach((z,zi)=>{for(const b of [...bands.filter(b=>cqPriceOf(z,b)!=null),...(cqTail(z)?['tail']:[])]){const key=zi+'|'+(b==='tail'?'tail':cqBandKey(b)),a=cells.get(key);if(!a||!a.n)continue;
-    const pol=cqPolicyOf(key,a),cur=b==='tail'?a.price/a.n:cqPriceOf(z,b),cost=pol==null?null:(a.base+a.bb+a.zc)/a.n+pol+pub;
+    const pol=cqPolicyOf(key,a),cur=b==='tail'?a.price/a.n:cqPriceOf(z,b),cost=pol==null?null:(a.base+a.bb+a.zc)/a.n+pol+op+pub;
     const edit=CQ.edits[key],sug=cost==null?null:cqSuggest(cost),neu=edit!=null&&edit!==''?+edit:cur;
     rows.push({key,zone:z.name,provs:z.provinces,band:b==='tail'?'续重段（平均）':cqBandLabel(b),n:a.n*scale,cur,cost,pol,sug,neu,edited:edit!=null&&edit!==''})}});
   const tot=rows.reduce((s,r)=>({n:s.n+r.n,cur:s.cur+(r.cost==null?0:(r.cur-r.cost)*r.n),neu:s.neu+(r.cost==null?0:(r.neu-r.cost)*r.n),delta:s.delta+(r.neu-r.cur)*r.n}),{n:0,cur:0,neu:0,delta:0});
-  return {rows,tot,days:isNew?30:days,pub,isNew}}
+  return {rows,tot,days:isNew?30:days,pub,op,isNew}}
 
 // ---------- 报价草稿 ----------
 function cqFinalTable(t,e){const byKey=new Map(e.rows.map(r=>[r.key,r]));
@@ -1167,7 +1171,7 @@ function cqEstimatePanel(t){const e=cqEstimate(t);if(!CQ.costs)return '<p class=
    <div class="field"><span class="lab">保存为草稿</span><span style="display:flex;gap:6px"><input class="pf-in" id="cqDraftTitle" value="${esc(CQ.draftTitle)}" placeholder="如 2027 年调价方案" style="width:170px">${btn('保存','data-cqsave')}</span></div></div>`;
   const per=v=>v==null?'<span class="hint">—</span>':f3(v);
   if(!e)return ctl+'<p class="hint" role="status">正在读取参考数据…</p>';
-  return ctl+`<p class="hint">${e.isNew?`新客户按 ${int(CQ.newDaily)} 票/天、30 天折算件量，各格占比取${{ref:'本客户',type:'同类客户',all:'全网点'}[CQ.mix]}；`:''}成本底线 = 出港实扣（或无账单件按总部口径）+ 面单成本 + 包月费（按票数）+ 政策 + 公共成本 ${f3(e.pub)} 元/票；重量为总部结算重量；${e.isNew?'件量为每月':'本时段 '+Math.round(e.days)+' 天'}。续重段按平均单价测算。</p>
+  return ctl+`<p class="hint">${e.isNew?`新客户按 ${int(CQ.newDaily)} 票/天、30 天折算件量，各格占比取${{ref:'本客户',type:'同类客户',all:'全网点'}[CQ.mix]}；`:''}成本底线 = 出港实扣（或无账单件按总部口径）+ 面单成本 + 包月费（按票数）+ 政策 + 线下操作成本 ${f3(e.op)} 元/票 + 公共成本 ${f3(e.pub)} 元/票；重量为总部结算重量；${e.isNew?'件量为每月':'本时段 '+Math.round(e.days)+' 天'}。续重段按平均单价测算。</p>
   <div class="tw pf-scroll"><table class="list"><thead><tr><th>分区</th><th>重量段</th><th>票数</th><th>占比</th><th>当前价</th><th>单票政策</th><th>成本底线</th><th>当前单票利润</th><th>建议价</th><th>新报价</th><th>新单票利润</th><th>利润变化（${e.isNew?'每月':'本时段'}）</th></tr></thead><tbody>
   ${e.rows.map(r=>`<tr><td title="${esc(r.provs.join('、'))}">${esc(r.zone)}</td><td>${esc(r.band)}</td><td class="num">${int(r.n)}</td><td class="num">${pct(e.tot.n?r.n/e.tot.n:0)}</td><td class="num">${f3(r.cur)}</td><td class="num">${per(r.pol)}</td><td class="num">${per(r.cost)}</td>
    <td class="num ${r.cost!=null&&r.cur-r.cost<0?'up':''}">${r.cost==null?'—':f3(r.cur-r.cost)}</td><td class="num">${per(r.sug)}</td>

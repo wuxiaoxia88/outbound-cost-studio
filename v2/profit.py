@@ -119,14 +119,20 @@ def _safe(fn, *a):
     except Exception: pass                                 # 错误已记录在 _job
 
 
-# ---------- 公共成本参数（全站共用，存 profit/params.json，不改主库版本，避免触发重算） ----------
+# ---------- 线下操作成本、公共成本参数（全站共用，存 profit/params.json，不改主库版本，避免触发重算） ----------
+# kind：op = 线下操作成本（取件、操作、客服、建包等综合），pub = 公共成本（房租、管理等）。
+KINDS = {'op': '线下操作成本', 'pub': '公共成本'}
+DEFAULT_OP = {'id': 'op-default', 'name': '线下操作成本', 'kind': 'op', 'mode': 'ticket', 'amount': 0.3, 'enabled': True,
+              'start': None, 'end': None, 'note': '取件、操作、客服、建包等综合（2026-12-04 用户定）'}
 def _params_path(wh): return home(wh)/'params.json'
 
 
 def params(wh):
     try: p = json.loads(_params_path(wh).read_text())
     except (OSError, ValueError): p = {}
-    return {'items': p.get('items') or [], 'version': int(p.get('version') or 0), 'updated': p.get('updated')}
+    items = [{**i, 'kind': i.get('kind') or 'pub'} for i in p.get('items') or []]
+    if not p.get('opInit') and not any(i['kind'] == 'op' for i in items): items = [dict(DEFAULT_OP)] + items   # 未保存过时默认 0.3 元/票
+    return {'items': items, 'version': int(p.get('version') or 0), 'updated': p.get('updated')}
 
 
 def _month(v, label):
@@ -141,13 +147,14 @@ def validate_items(items):
     if not isinstance(items, list) or len(items) > 50: raise ValueError('公共成本项目无效（最多 50 项）')
     for x in items:
         i = {'id': str(x.get('id') or '').strip(), 'name': str(x.get('name') or '').strip()[:40], 'mode': x.get('mode'),
-             'enabled': x.get('enabled', True) is not False, 'start': _month(x.get('start'), '开始月份'), 'end': _month(x.get('end'), '结束月份'),
+             'kind': x.get('kind') or 'pub', 'enabled': x.get('enabled', True) is not False, 'start': _month(x.get('start'), '开始月份'), 'end': _month(x.get('end'), '结束月份'),
              'note': str(x.get('note') or '').strip()[:100]}
         try: i['amount'] = float(x.get('amount'))
         except (TypeError, ValueError): raise ValueError(f'「{i["name"] or "未命名"}」金额须为数字')
         if not i['id'] or i['id'] in ids: raise ValueError('公共成本项目标识为空或重复')
         if not i['name']: raise ValueError('公共成本项目须有名称')
         if i['mode'] not in ('ticket', 'month'): raise ValueError('计算方式只能是元/票或每月固定额')
+        if i['kind'] not in KINDS: raise ValueError('类别只能是线下操作成本或公共成本')
         if not math.isfinite(i['amount']) or i['amount'] < 0: raise ValueError(f'「{i["name"]}」金额须为非负数')
         if i['start'] and i['end'] and i['end'] < i['start']: raise ValueError(f'「{i["name"]}」结束月份早于开始月份')
         ids.add(i['id']); out.append(i)
@@ -160,7 +167,7 @@ def save_params(wh, req):
         cur = params(wh)
         if req.get('expectedVersion') is not None and int(req['expectedVersion']) != cur['version']:
             raise ValueError('公共成本已被其他人修改，请刷新后再保存')
-        out = {'items': items, 'version': cur['version']+1, 'updated': dt.datetime.now().isoformat(timespec='seconds')}
+        out = {'items': items, 'opInit': True, 'version': cur['version']+1, 'updated': dt.datetime.now().isoformat(timespec='seconds')}
         p = _params_path(wh); p.parent.mkdir(parents=True, exist_ok=True); tmp = p.with_name(p.name+'.tmp')
         tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1)); os.replace(tmp, p)
         with open(p.with_name('params_log.jsonl'), 'a') as f: f.write(json.dumps(out, ensure_ascii=False)+'\n')
@@ -170,8 +177,9 @@ def save_params(wh, req):
 def _active(i, ym): return i['enabled'] and (not i['start'] or i['start'] <= ym) and (not i['end'] or ym <= i['end'])
 
 
-def pub_rates(c, cube, items, a, b):
-    """所选范围涉及月份的每票公共成本。每月固定额按该月已有天数折算后摊到网点该月全部票数。"""
+def pub_rates(c, cube, items, a, b, kind='pub'):
+    """所选范围涉及月份某类成本（op / pub）的每票金额。每月固定额按该月已有天数折算后摊到网点该月全部票数。"""
+    items = [i for i in items if (i.get('kind') or 'pub') == kind]
     months = sorted({f'{d.year:04d}-{d.month:02d}' for d in (a+dt.timedelta(days=k) for k in range((b-a).days+1))})
     if not items or not months: return {}
     got = {r[0]: (r[1], r[2]) for r in c.execute(
@@ -187,10 +195,18 @@ def pub_rates(c, cube, items, a, b):
     return out
 
 
-def _pub_join(rates):
+def _pub_join(rates, alias='r'):
     """把每月费率做成可连接的 VALUES 表；无参数时费率为 0。"""
-    if not rates: return "(SELECT NULL::VARCHAR ym, 0::DOUBLE rate) r ON false", []
-    return "(VALUES " + ','.join(['(?::VARCHAR,?::DOUBLE)']*len(rates)) + ") r(ym, rate) ON r.ym=strftime(day,'%Y-%m')", [v for ym, x in rates.items() for v in (ym, x['rate'])]
+    if not rates: return f"(SELECT NULL::VARCHAR ym, 0::DOUBLE rate) {alias} ON false", []
+    return "(VALUES " + ','.join(['(?::VARCHAR,?::DOUBLE)']*len(rates)) + f") {alias}(ym, rate) ON {alias}.ym=strftime(day,'%Y-%m')", [v for ym, x in rates.items() for v in (ym, x['rate'])]
+
+
+def _joins(c, cube, wh, a, b):
+    """公共成本（r）与线下操作成本（o）两张每月费率表。"""
+    items = params(wh)['items']
+    pub, op = pub_rates(c, cube, items, a, b, 'pub'), pub_rates(c, cube, items, a, b, 'op')
+    j1, a1 = _pub_join(pub, 'r'); j2, a2 = _pub_join(op, 'o')
+    return f"{j1} LEFT JOIN {j2}", a1+a2, pub, op
 
 
 def _cube(wh):
@@ -211,7 +227,7 @@ def _scope(req):
     return [SCOPES[k]] if SCOPES[k] else []
 
 
-def _sums(): return ', '.join(f'sum({k})::DOUBLE AS {k}' for k in MEASURES) + ', sum(n*coalesce(r.rate,0))::DOUBLE AS pub'
+def _sums(): return ', '.join(f'sum({k})::DOUBLE AS {k}' for k in MEASURES) + ', sum(n*coalesce(r.rate,0))::DOUBLE AS pub, sum(n*coalesce(o.rate,0))::DOUBLE AS op'
 
 
 def status(wh):
@@ -232,7 +248,7 @@ def customers(wh, req):
     with wh.activity():
         c = wh.cursor()
         try:
-            cube = _cube(wh); rates = pub_rates(c, cube, params(wh)['items'], a, b); join, jargs = _pub_join(rates)
+            cube = _cube(wh); join, jargs, rates, oprates = _joins(c, cube, wh, a, b)
             where = ' AND '.join(['day BETWEEN ? AND ?']+_scope(req))
             cur = c.execute(f"SELECT t, l1, l2, l3, {_sums()} FROM {cube} LEFT JOIN {join} WHERE {where} GROUP BY ALL", jargs+[a, b])
             cols = [d[0] for d in cur.description]
@@ -240,7 +256,7 @@ def customers(wh, req):
             days = c.execute(f"SELECT count(DISTINCT day), min(day), max(day) FROM {cube} WHERE day BETWEEN ? AND ?", [a, b]).fetchone()
             biz = c.execute(f"SELECT biz, sum(n)::BIGINT FROM {cube} WHERE day BETWEEN ? AND ? GROUP BY 1 ORDER BY 2 DESC", [a, b]).fetchall()
         finally: c.close()
-    return {'cols': cols, 'rows': [list(r) for r in rows], 'pubRates': rates, 'biz': [list(x) for x in biz], 'days': days[0], 'from': str(days[1]) if days[1] else None, 'to': str(days[2]) if days[2] else None}
+    return {'cols': cols, 'rows': [list(r) for r in rows], 'pubRates': rates, 'opRates': oprates, 'biz': [list(x) for x in biz], 'days': days[0], 'from': str(days[1]) if days[1] else None, 'to': str(days[2]) if days[2] else None}
 
 
 def export_book(req):
@@ -271,7 +287,7 @@ def matrix(wh, req):
     with wh.activity():
         c = wh.cursor()
         try:
-            cube = _cube(wh); join, jargs = _pub_join(pub_rates(c, cube, params(wh)['items'], a, b))
+            cube = _cube(wh); join, jargs, _, _ = _joins(c, cube, wh, a, b)
             cur = c.execute(f"SELECT prov, {band} AS band, {_sums()} FROM {cube} LEFT JOIN {join} WHERE {' AND '.join(where)} GROUP BY ALL", jargs+args)
             cols = [d[0] for d in cur.description]; rows = cur.fetchall()
         finally: c.close()

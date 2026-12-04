@@ -110,6 +110,24 @@ class Cube(unittest.TestCase):
                          ([{'id': 'a', 'name': 'x', 'mode': 'ticket', 'amount': -1}], '非负'), ([{'id': 'a', 'name': 'x', 'mode': 'ticket', 'amount': 1, 'start': '2026-13'}], '年月')]:
             with self.assertRaisesRegex(ValueError, msg): profit.save_params(self.wh, {'items': bad})
 
+    def test_offline_operation_cost_default_and_kinds(self):
+        profit.refresh(self.wh, today=DAY)
+        rng = {'from': '2026-10-15', 'to': '2026-10-15'}
+        p = profit.params(self.wh)
+        self.assertEqual([(i['kind'], i['amount']) for i in p['items']], [('op', 0.3)])     # 未保存过：默认 0.3 元/票
+        got = profit.customers(self.wh, rng); op, pub = got['cols'].index('op'), got['cols'].index('pub')
+        self.assertAlmostEqual(sum(r[op] for r in got['rows']), 3*0.3); self.assertEqual(sum(r[pub] for r in got['rows']), 0)
+        self.assertAlmostEqual(got['opRates']['2026-10']['rate'], 0.3)
+        items = [{'id': 'op-default', 'name': '线下操作成本', 'kind': 'op', 'mode': 'ticket', 'amount': 0.25},
+                 {'id': 'rent', 'name': '房租', 'kind': 'pub', 'mode': 'month', 'amount': 3100}]
+        profit.save_params(self.wh, {'items': items, 'expectedVersion': 0})
+        got = profit.customers(self.wh, rng)
+        self.assertAlmostEqual(sum(r[op] for r in got['rows']), 3*0.25); self.assertAlmostEqual(sum(r[pub] for r in got['rows']), 3100/31)
+        mx = profit.matrix(self.wh, rng); self.assertAlmostEqual(sum(r[mx['cols'].index('op')] for r in mx['rows']), 3*0.25)
+        profit.save_params(self.wh, {'items': items[1:], 'expectedVersion': 1})             # 删掉后不再自动补回
+        self.assertEqual([i['kind'] for i in profit.params(self.wh)['items']], ['pub'])
+        with self.assertRaisesRegex(ValueError, '类别'): profit.save_params(self.wh, {'items': [{**items[0], 'kind': 'x'}]})
+
     def test_business_scope_and_schema_upgrade(self):
         profit.refresh(self.wh, today=DAY)
         rng = {'from': '2026-10-15', 'to': '2026-10-15'}

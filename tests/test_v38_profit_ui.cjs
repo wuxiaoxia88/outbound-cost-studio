@@ -12,6 +12,10 @@ test('包月费模式与公共成本',()=>{
   ctx.PF.zc='ticket';c=ctx.pfCalc({...row,pub:20});   // 公共成本由服务端按月算好随数据返回
   assert.equal(c.pub,20);assert.equal(c.net,300-143-20);assert.ok(Math.abs(c.net1-1.37)<1e-9);
 });
+test('线下操作成本计入真实成本和纯利，不计入毛利',()=>{
+  ctx.PF.zc='ticket';const c=ctx.pfCalc({...row,pub:20,op:30});
+  assert.equal(c.cost,143+30+20);assert.equal(c.gross,300-143);assert.equal(c.net,300-143-30-20);assert.ok(Math.abs(c.op1-0.3)<1e-9);
+});
 test('分级档位',()=>{
   const c=ctx.pfCuts('500,1000，3000 5000,10000');assert.deepEqual([...c],[500,1000,3000,5000,10000]);
   assert.equal(ctx.pfTier(500,c),'0~500');assert.equal(ctx.pfTier(500.1,c),'500~1000');assert.equal(ctx.pfTier(20000,c),'>10000');

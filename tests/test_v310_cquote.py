@@ -106,6 +106,7 @@ class Check(unittest.TestCase):
         self.assertEqual((n(quotes.costs(self.wh, {**rng, 'l1': '客户甲'})), n(quotes.costs(self.wh, {**rng, 'all': True}))), (3, 4))
         hw = {x[1] for x in quotes.costs(self.wh, {**rng, 'l1': '客户甲'})['rows']}
         self.assertEqual(hw, {0.8, 1.2, 3.2})                                            # 总部结算重量 0.1kg 格
+        r = quotes.costs(self.wh, {**rng, 'all': True}); self.assertEqual((r['op'], r['pub']), (0.0, 0.0))  # 无立方体时按 0
         with self.assertRaisesRegex(ValueError, '全网点'): quotes.costs(self.wh, rng)
         with self.assertRaisesRegex(ValueError, '名称'): quotes.save_draft(self.wh, {'customer': '客户甲'})
         d = quotes.save_draft(self.wh, {'title': '方案一', 'customer': '客户甲', 'edits': {'0|0-1': '2.5'}})['items']
