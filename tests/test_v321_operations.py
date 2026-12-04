@@ -243,6 +243,10 @@ class SyncTests(unittest.TestCase):
         r=sync.inspect_file(file,self.day);self.assertEqual((r['rows'],r['unique'],r['outsideWindow'],r['fileTotalFee']),(2,2,0,'5'))
         self.assertIn('退件费',r['missingColumns'])
         f=self.file([row('test-3',2,hand='2026-10-16 12:00:00')],name='bad.xlsx');self.assertEqual(sync.inspect_file(f,self.day)['outsideWindow'],1)
+        blank=self.file([row('test-5',2,hand='2026-10-15 13:00:00'),row('test-6','',hand='2026-10-15 13:00:00',parts=('','',''))],name='blank.xlsx')
+        r=sync.inspect_file(blank,self.day);self.assertEqual((r['rows'],r['emptyFee'],Decimal(r['fileTotalFee'])),(2,1,2))   # 平台未出费用按 0 计、单独计数
+        bad=self.file([row('test-7','abc',hand='2026-10-15 13:00:00',parts=('','',''))],name='badfee.xlsx')
+        with self.assertRaisesRegex(sync.SyncError,'无效金额'):sync.inspect_file(bad,self.day)
         missing=self.file([['test-4']],['运单号'],'missing.xlsx')
         with self.assertRaises(sync.SyncError):sync.inspect_file(missing,self.day)
 

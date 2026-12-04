@@ -159,7 +159,7 @@ def inspect_file(path, day, expected=EXPECTED):
     def read(rows):
         seen, count, total = set(), 0, Decimal(0)
         current, header = None, None
-        added, missing, sheets, outside, bad_ids = set(), set(), 0, 0, 0
+        added, missing, sheets, outside, bad_ids, empty_fee = set(), set(), 0, 0, 0, 0
         lo = dt.datetime.combine(day, dt.time(12)); hi = lo + dt.timedelta(days=1)
         for sheet, line, row in rows:
             if sheet != current: current, header = sheet, None
@@ -177,8 +177,11 @@ def inspect_file(path, day, expected=EXPECTED):
             record = dict(zip(header, list(row)+['']*max(0,len(header)-len(row))))
             count += 1; wb = record['运单号'].strip(); seen.add(wb)
             if not wb: bad_ids += 1
+            raw_fee = record['总费用(元)']
             try:
-                fee = Decimal(record['总费用(元)'].strip().replace(',', ''))
+                if isinstance(raw_fee, str) and not raw_fee.strip():
+                    empty_fee += 1; fee = Decimal(0)                   # 平台未出费用（多为平台逆向件）：按 0 计，单独计数
+                else: fee = Decimal(raw_fee.strip().replace(',', ''))
                 if not fee.is_finite(): raise InvalidOperation
                 total += fee
             except (InvalidOperation, AttributeError): raise SyncError('总费用含无效金额，未导入') from None
@@ -189,7 +192,7 @@ def inspect_file(path, day, expected=EXPECTED):
             except (ValueError, OverflowError, TypeError): outside += 1
         if not sheets: raise SyncError('未发现运单明细表头')
         return {'rows':count, 'unique':len(seen), 'fileTotalFee':str(total), 'addedColumns':sorted(added),
-                'missingColumns':sorted(missing), 'outsideWindow':outside, 'emptyWaybills':bad_ids}
+                'missingColumns':sorted(missing), 'outsideWindow':outside, 'emptyWaybills':bad_ids, 'emptyFee':empty_fee}
     try: return read(calamine_rows(path))
     except MemoryError: return read(streaming_rows(path))
 
@@ -538,6 +541,7 @@ def run(args):
                     if r.get('lateAdded'): p=p.replace('✓ 票数对账一致',f"✓ 票数对账：平台后补 {r['lateAdded']} 票，下次复核补齐")
                     if r.get('staleRetired'): p+=f"；撤下平台已删除 {r['staleRetired']} 票"
                     elif r.get('staleFound'): p+=f"；库里多 {r['staleFound']} 票超出自动撤下上限，请人工核对"
+                    if r.get('emptyFee'): p+=f"；费用为空 {r['emptyFee']:,} 票（按 0 计，列入计费要素缺失）"
                     if gap: p+=f'；账单金额差额 {gap} 元'
                     if r['addedColumns'] or r['missingColumns']: p+='；字段有变化'
                 else: p=f"{r['day'][5:]}：失败，{r.get('error','待核查')}"
