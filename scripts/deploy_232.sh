@@ -22,5 +22,5 @@ fi
 # 防止覆盖已存在 release；SSH 使用已知主机校验，不关闭 HostKeyChecking。
 ssh "$remote" "test ! -e \"\$HOME/cost-studio/releases/$tag\" && mkdir -p \"\$HOME/cost-studio/releases/$tag\""
 rsync -a "$stage/" "$remote:cost-studio/releases/$tag/"
-# 目标机 sudo 验证只在明确运行发布时发生；程序路径/标签均为固定或经过校验的值。
-ssh -t "$remote" "python_script=\"\$HOME/cost-studio/releases/$tag/scripts/activate_release.py\"; sudo -v && /usr/bin/python3 \"\$python_script\" '$tag'"
+# 目标机 sudo 验证只在明确运行发布时发生；已配置免密规则（/etc/sudoers.d/cost-studio-release）时不再询问密码；程序路径/标签均为固定或经过校验的值。
+ssh -t "$remote" "python_script=\"\$HOME/cost-studio/releases/$tag/scripts/activate_release.py\"; { sudo -n true 2>/dev/null || sudo -v; } && /usr/bin/python3 \"\$python_script\" '$tag'"
