@@ -166,4 +166,13 @@ class FocusWarehouse(unittest.TestCase):
         d=f.breakdown(self.wh,req);self.assertEqual(d['cost']['n'],2);self.assertIsNone(d['cost']['fit'])
         with self.assertRaises(ValueError):f.breakdown(self.wh,{**req,'band':{'lo':1,'hi':2}})
 
+
+# 这些用例验证“只看账单”的口径：面单成本模拟项在本模块内默认关闭（产品默认开，另见 test_v314_policy_cost）。
+def setUpModule():
+    from v2 import simulation; simulation.DEFAULT['facesheet']['on'] = False
+
+
+def tearDownModule():
+    from v2 import simulation; simulation.DEFAULT['facesheet']['on'] = True
+
 if __name__=='__main__':unittest.main()

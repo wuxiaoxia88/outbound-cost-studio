@@ -87,4 +87,13 @@ class WarehouseHistory(unittest.TestCase):
     def test_meta_version_is_not_data_version(self):
         m=a.meta(self.wh);self.assertTrue(m['features']['handoverBusinessDay']);self.assertEqual(m['version'],VERSION);self.assertIsInstance(m['dataVersion'],int)
 
+
+# 这些用例验证“只看账单”的口径：面单成本模拟项在本模块内默认关闭（产品默认开，另见 test_v314_policy_cost）。
+def setUpModule():
+    from v2 import simulation; simulation.DEFAULT['facesheet']['on'] = False
+
+
+def tearDownModule():
+    from v2 import simulation; simulation.DEFAULT['facesheet']['on'] = True
+
 if __name__=='__main__':unittest.main()

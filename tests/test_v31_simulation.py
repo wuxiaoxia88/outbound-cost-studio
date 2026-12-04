@@ -143,4 +143,13 @@ class Simulation(unittest.TestCase):
         self.assertEqual(self.call()['aftersales']['rbill'],1)
         self.assertEqual(self.wh.cursor().execute('SELECT count(*) FROM raw').fetchone()[0],2)
 
+
+# 这些用例验证“只看账单”的口径：面单成本模拟项在本模块内默认关闭（产品默认开，另见 test_v314_policy_cost）。
+def setUpModule():
+    from v2 import simulation; simulation.DEFAULT['facesheet']['on'] = False
+
+
+def tearDownModule():
+    from v2 import simulation; simulation.DEFAULT['facesheet']['on'] = True
+
 if __name__=='__main__':unittest.main()

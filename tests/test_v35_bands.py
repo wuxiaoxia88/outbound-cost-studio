@@ -89,3 +89,12 @@ class BandWarehouse(unittest.TestCase):
     def test_config_saved_schemes_roundtrip(self):
         cfg={**self.wh.config(),'bandSchemes':[{'name':'测算','breakpoints':[1,1.2,6,10]}]};self.wh.save_config(cfg)
         self.assertEqual(self.wh.config()['bandSchemes'][0]['breakpoints'],[1,1.2,6,10])
+
+
+# 这些用例验证“只看账单”的口径：面单成本模拟项在本模块内默认关闭（产品默认开，另见 test_v314_policy_cost）。
+def setUpModule():
+    from v2 import simulation; simulation.DEFAULT['facesheet']['on'] = False
+
+
+def tearDownModule():
+    from v2 import simulation; simulation.DEFAULT['facesheet']['on'] = True
