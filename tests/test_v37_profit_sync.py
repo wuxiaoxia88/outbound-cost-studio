@@ -152,5 +152,32 @@ class ProfitSync(unittest.TestCase):
         self.assertIn('✓ 后补件容差内', text); self.assertIn('| -2.90 | -0.00097 | ✓ 每票≤0.001元 |', text)
         self.assertIn('结论：通过', text)
 
+    def test_customer_report_scope_and_mapping(self):
+        d = dt.date(2026, 9, 1)
+        own = dict(businessType='本网点的件', sendStatus='已发货', transitFeeCost='1.5', buyBillFeeCost='1.05', billFineFeePolicy='-1', transitFeePolicy='0',
+                   valueAddedFeeCost='0.3', accountUserTypeStr='直营客户')
+        rows = [bill(f'test-a{i}', d, zc='0.5', **own) for i in range(4)]
+        rows += [bill('test-g', d, businessType='集团直链件', sendStatus='已发货', accountUserTypeStr='直营客户'),      # 平台客户页不含
+                 bill('test-u', d, businessType='本网点的件', sendStatus='未发货', accountUserTypeStr='直营客户'),
+                 bill('test-n', d, accountUserName=None, accountUserTypeStr='无对象', businessType='本网点的件', sendStatus='已发货')]
+        plat = [{'accountUserTypeStr': '直营客户', 'accountUserName': 'test-客户', 'totalBillCount': '4', 'totalIncome': '12.4',
+                 'totalCost': '6.8', 'transitFeeCost': '4', 'deliveryFeeCost': '4.8', 'buyBillFeeCost': '4.2', 'billFineFeePolicyOne': '-4',
+                 'transitFeePolicyOne': '0', 'valueAddedFeeCost': '0.2', 'returnBillFeeCostOne': '1.0', 'totalProfit': '5.6'},
+                {'accountUserTypeStr': '无对象', 'accountUserName': '-', 'totalBillCount': '1', 'totalIncome': '3.1', 'totalCost': '1.7',
+                 'transitFeeCost': '0.5', 'deliveryFeeCost': '1.2', 'totalProfit': '1.4'}]
+        p = FakePlatform({d: rows}); p.by_account_user = lambda a, b: plat
+        ps.process_day(p, self.home, d, self.j)
+        with redirect_stdout(io.StringIO()):
+            code = ps.customer_report(SimpleNamespace(home=str(self.home), month='2026-09'), platform=p)
+        text = (self.home/'reports'/'2026-09-customers.md').read_text()
+        self.assertEqual(code, 0, text); self.assertIn('2/2 个结算对象通过', text)
+        self.assertIn('| 直营客户 | test-客户 | 4 | 4 |', text)               # 集团直链件、未发货不计
+        self.assertIn('| 成本（不含包月费） | 6.80 | 6.80 |', text)            # 本地 2.2×4 − 包月费 0.5×4
+        self.assertIn('| 增值成本（含退件费） | 1.20 | 1.20 |', text)
+        plat[0]['deliveryFeeCost'] = '4.9'                                       # 0.1/4 票 = 0.025 > 0.001
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(ps.customer_report(SimpleNamespace(home=str(self.home), month='2026-09'), platform=p), 1)
+        self.assertIn('## ✗ test-客户', (self.home/'reports'/'2026-09-customers.md').read_text())
+
 
 if __name__ == '__main__': unittest.main()

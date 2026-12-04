@@ -807,11 +807,11 @@ document.addEventListener('keydown',e=>{if(e.target.id!=='custSearch')return;if(
 // 利润页：总部盈亏明细 ⨝ 出港账单的客户真实成本与利润。服务端给原始合计，包月费模式、公共成本、分级在本地换算。
 const PF={status:null,from:null,to:null,preset:null,data:null,mx:null,sel:null,metric:'net',open:new Set(),sort:'net',desc:true,q:'',type:'',
   loading:false,mxLoading:false,error:null,seq:0,mxSeq:0,
-  zc:'ticket',params:null,pubOpen:false,pubDraft:null,pubSaving:false,oldPub:0,tiers:'500,1000,3000,5000,10000',ptiers:'0,0.1,0.3',edges:'0.5,1,2,3,5,10'};
+  zc:'ticket',biz:'all',params:null,pubOpen:false,pubDraft:null,pubSaving:false,oldPub:0,tiers:'500,1000,3000,5000,10000',ptiers:'0,0.1,0.3',edges:'0.5,1,2,3,5,10'};
 const PF_KEYS=['n','m','inc','base','otr','odp','owf','bb','zc','zf','pol','bfp','tfp','hq','wt','pub'];
 // 公共成本存服务端（全站共用）；本机只记显示偏好。旧版本机的“公共成本 元/票”留作迁移提示。
-try{const p=JSON.parse(localStorage.getItem('cost-studio-profit')||'{}');for(const k of ['zc','tiers','ptiers','edges','metric'])if(p[k]!=null)PF[k]=p[k];PF.oldPub=+p.pub||0}catch{}
-function pfRemember(){try{localStorage.setItem('cost-studio-profit',JSON.stringify({zc:PF.zc,tiers:PF.tiers,ptiers:PF.ptiers,edges:PF.edges,metric:PF.metric}))}catch{}}
+try{const p=JSON.parse(localStorage.getItem('cost-studio-profit')||'{}');for(const k of ['zc','biz','tiers','ptiers','edges','metric'])if(p[k]!=null)PF[k]=p[k];PF.oldPub=+p.pub||0}catch{}
+function pfRemember(){try{localStorage.setItem('cost-studio-profit',JSON.stringify({zc:PF.zc,biz:PF.biz,tiers:PF.tiers,ptiers:PF.ptiers,edges:PF.edges,metric:PF.metric}))}catch{}}
 const pfAdd=(a,r)=>{for(const k of PF_KEYS)a[k]=(a[k]||0)+(+r[k]||0);return a};
 const pfZc=a=>PF.zc==='ticket'?a.zc:PF.zc==='flow'?a.zf:0;
 function pfCalc(a){const z=pfZc(a),sys=a.base+a.bb+z+a.pol,pub=a.pub||0,n=a.n||1;
@@ -837,11 +837,11 @@ function pfPolicyPending(){if(!PF.to)return false;const t=pfDay(PF.to),due=new D
 async function pfLoad(){const g=++PF.seq;PF.loading=true;PF.error=null;render();
   try{if(!PF.params)PF.params=await api('profit/params');
     if(!PF.status){PF.status=await api('profit/status');if(!PF.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');pfDefaultPreset()}
-    const d=await api('profit/customers',{from:PF.from,to:PF.to});if(g!==PF.seq)return;
+    const d=await api('profit/customers',{from:PF.from,to:PF.to,biz:PF.biz});if(g!==PF.seq)return;
     PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix()}
   catch(e){if(g!==PF.seq)return;PF.loading=false;PF.error=e.message;render()}}
 async function pfLoadMatrix(){const g=++PF.mxSeq;PF.mxLoading=true;
-  const req={from:PF.from,to:PF.to,edges:pfCuts(PF.edges).filter(x=>x>0)};if(PF.sel)req.l1=PF.sel;else if(PF.type)req.t=PF.type;
+  const req={from:PF.from,to:PF.to,biz:PF.biz,edges:pfCuts(PF.edges).filter(x=>x>0)};if(PF.sel)req.l1=PF.sel;else if(PF.type)req.t=PF.type;
   try{const m=await api('profit/matrix',req);if(g!==PF.mxSeq)return;PF.mx={...m,rows:m.rows.map(r=>Object.fromEntries(m.cols.map((c,i)=>[c,r[i]])))}}
   catch(e){if(g===PF.mxSeq)PF.mx={error:e.message}}
   if(g===PF.mxSeq){PF.mxLoading=false;pfRefresh()}}
@@ -880,6 +880,8 @@ function pfPick(i){const x=PF.sug?.[i];if(!x)return;
   PF.q=x.name;PF.sel=x.l1;PF.open.add('1|'+x.l1);if(x.lv===3)PF.open.add('1|'+x.l1+'|'+(x.l2||''));
   render();pfLoadMatrix()}
 // ---------- 公共成本参数编辑 ----------
+const PF_BIZ=[['all','全部','总部盈亏明细的全部件'],['nodirect','不含直链件','去掉集团直链件、散件直链件（没有出港账单，收入成本接近 0）'],['own','只看本网点的件','与平台「结算对象毛利」同口径']];
+const pfBizLabel=()=>PF_BIZ.find(x=>x[0]===PF.biz)?.[1]||'全部';
 const pfPubItems=()=>PF.params?.items||[];
 function pfPubLabel(){if(!pfPubItems().some(i=>i.enabled))return PF.params?'未设置 · 添加':'读取中';
   if(!PF.data)return '编辑';const a=PF.data.rows.reduce(pfAdd,{});return `单票 ${f3(a.n?a.pub/a.n:0)} 元 · 编辑`}
@@ -914,15 +916,16 @@ function pfScope(){const s=PF.status,types=PF.data?[...new Set(PF.data.rows.map(
   return `<section class="panel pf-scope"><div class="scope">
   <div class="field"><span class="lab">日期（揽收）${s?` · 已有 ${esc(s.from)} 至 ${esc(s.to)}`:''}</span><div class="seg">${[['month','本月'],['previous','上月'],['days30','近 30 天'],['custom','自定义']].map(([k,v])=>`<button data-pfdate="${k}" aria-pressed="${PF.preset===k}" ${s?'':'disabled'}>${v}</button>`).join('')}</div>
    ${PF.preset==='custom'?`<div class="date-fields"><label>开始 <input type="date" id="pfFrom" value="${PF.from||''}" min="${s?.from||''}" max="${s?.to||''}"></label><label>结束 <input type="date" id="pfTo" value="${PF.to||''}" min="${s?.from||''}" max="${s?.to||''}"></label></div>`:''}</div>
+  <div class="field"><span class="lab">件范围</span><div class="seg">${PF_BIZ.map(([k,v,t])=>`<button data-pfbiz="${k}" aria-pressed="${PF.biz===k}" title="${t}">${v}</button>`).join('')}</div></div>
   <div class="field"><span class="lab">包月费分摊</span><div class="seg">${[['ticket','按票数'],['flow','按流向重量段'],['none','不分摊']].map(([k,v])=>`<button data-pfzc="${k}" aria-pressed="${PF.zc===k}">${v}</button>`).join('')}</div></div>
   <div class="field"><span class="lab">公共成本（全站共用）</span>${btn(pfPubLabel(),'data-pfpub aria-expanded="'+PF.pubOpen+'"')}</div>
   <div class="field"><span class="lab">结算对象类型</span><select id="pfType" class="btn">${opt('',!PF.type,'全部类型')}${types.map(t=>opt(t,PF.type===t,t)).join('')}</select></div>
   <div class="field"><span class="lab">搜索客户</span><div class="pf-combo"><input class="pf-in" id="pfQ" style="width:240px" value="${esc(PF.q)}" placeholder="输入结算对象 / 主客户 / 面单账号" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="pfSug" aria-autocomplete="list">${PF.q?'<button class="pf-clear" data-pfclear aria-label="清除搜索">×</button>':''}<div id="pfSug" class="pf-sug" role="listbox" hidden></div></div></div>
-  <div class="field act-field">${btn('导出客户表','data-pfexport '+(PF.data?'':'disabled'))}</div>
+  <div class="field act-field">${btn('导出 Excel','data-pfexport '+(PF.data?'':'disabled'))}</div>
   <span role="status" class="hint" style="margin-left:auto">${PF.loading?'正在更新…':PF.data?`${esc(PF.data.from||PF.from)} 至 ${esc(PF.data.to||PF.to)} · ${PF.data.days} 天`:''}</span></div></section>`}
 function pfNotes(all){const s=PF.status,sync=s?.sync||{};
   return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计 + 面单加价）+ 面单成本 + 包月费 + 政策（总部实际值，负数为补贴）+ 公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。</p>
-  <p class="hint">盈亏数据按总部 T-3 周期同步${sync.finished?`，最近一次 ${esc(String(sync.finished).slice(0,16).replace('T',' '))}`:''}${s?.stale?` · ${s.stale} 天待重算 ${btn('立即重算','data-pfrefresh')}`:''}${pfPolicyPending()?' · <span class="badge warn">所选月份政策未回算</span> 部分政策日结 90%，次月 10 日左右回算补齐':''}${all.n&&all.m<all.n?` · ${int(all.n-all.m)} 票无出港账单（按总部口径）`:''}</p></section>`}
+  <p class="hint">盈亏数据按总部 T-3 周期同步${sync.finished?`，最近一次 ${esc(String(sync.finished).slice(0,16).replace('T',' '))}`:''}${s?.stale?` · ${s.stale} 天待重算 ${btn('立即重算','data-pfrefresh')}`:''}${pfPolicyPending()?' · <span class="badge warn">所选月份政策未回算</span> 部分政策日结 90%，次月 10 日左右回算补齐':''}${all.n&&all.m<all.n?` · ${int(all.n-all.m)} 票无出港账单（按总部口径）`:''}${PF.data?.biz?.length?` · 件类型：${PF.data.biz.map(([k,n])=>esc(k||'（空）')+' '+int(n)).join('、')}${PF.biz!=='all'?`（当前：${pfBizLabel()}）`:''}`:''}</p></section>`}
 function pfKpis(a,days){const per=v=>a.n?v/a.n:0,k=(label,v,sub,cls='')=>`<div class="kpi"><span class="k">${label}</span><span class="v num ${cls}">${v}</span><span class="s">${sub}</span></div>`;
   return `<section class="kpis pf-kpis">${k('票数',int(a.n),'日均 '+int(a.n/days))}${k('收入（不含增值）',int(a.inc),'单票 '+f3(per(a.inc)))}${k('真实成本',int(a.cost),'单票 '+f3(per(a.cost)))}${k('其中政策补贴',int(a.pol),'单票 '+f3(per(a.pol)))}
   ${k('毛利',int(a.gross),'单票 '+f3(per(a.gross)),pfCls(a.gross))}${k('纯利（扣公共成本）',int(a.net),'单票 '+f3(per(a.net)),pfCls(a.net))}${k('总部口径毛利',int(a.hqGross),'真实比总部 '+signed(per(a.gross-a.hqGross)))}${k('有出港账单',pct(a.n?a.m/a.n:0),int(a.n-a.m)+' 票用总部口径')}</section>`}
@@ -968,14 +971,30 @@ function pfMatrix(){const m=PF.mx,title=`流向 × 重量段 · ${esc(PF.sel||(P
    <tr class="pf-sum"><td>全部流向</td>${Array.from({length:nb},(_,i)=>td(band.get(i))).join('')}${td(total)}<td class="num">${int(total.n)}</td></tr>
    ${provs.map(([p,a])=>`<tr><td>${esc(p||'（空）')}</td>${Array.from({length:nb},(_,i)=>td(cell.get(p+'|'+i))).join('')}${td(a)}<td class="num">${int(a.n)}</td></tr>`).join('')}</tbody></table></div></section>`}
 function pfExport(){const q=PF.q.trim(),list=PF.data.rows.filter(r=>(!PF.type||r.t===PF.type)&&(!q||[r.l1,r.l2,r.l3].some(x=>(x||'').includes(q)))),days=PF.data.days||1;
-  const head=['结算对象类型','结算对象','主客户','面单账号','票数','日均票','收入（不含增值）','出港中转费','出港派费','面单加价','无账单件中转+派费','面单成本','包月费','政策','公共成本','真实成本','纯利','单票真实成本','单票纯利','总部口径成本（同包月费模式）'];
-  const lines=[head,...list.map(r=>{const c=pfCalc(r),u=c.base-((c.otr||0)+(c.odp||0)+(c.owf||0));return [r.t,r.l1,r.l2,r.l3,c.n,(c.n/days).toFixed(1),c.inc.toFixed(2),(c.otr||0).toFixed(2),(c.odp||0).toFixed(2),(c.owf||0).toFixed(2),u.toFixed(2),c.bb.toFixed(2),c.zcs.toFixed(2),c.pol.toFixed(2),c.pub.toFixed(2),c.cost.toFixed(2),c.net.toFixed(2),c.cost1.toFixed(4),c.net1.toFixed(4),(c.hq-c.zc+c.zcs).toFixed(2)]})];
-  const csv='﻿'+lines.map(l=>l.map(v=>{const s=String(v??'');return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(',')).join('\n');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=`客户真实利润_${PF.from}_${PF.to}.csv`;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+  const r2=v=>Math.round((v||0)*100)/100,r4=v=>Math.round((v||0)*1e4)/1e4,unm=c=>c.base-((c.otr||0)+(c.odp||0)+(c.owf||0));
+  const cols=['票数','日均票','有出港账单票数','收入（不含增值）','出港中转费','出港派费','面单加价','无账单件中转+派费','面单成本','包月费','面单政策','中转及其他政策','公共成本','真实成本','毛利','纯利','单票收入','单票真实成本','单票政策','单票纯利','总部口径成本（同包月费模式）'];
+  const vals=c=>[c.n,r2(c.n/days),c.m,r2(c.inc),r2(c.otr),r2(c.odp),r2(c.owf),r2(unm(c)),r2(c.bb),r2(c.zcs),r2(c.bfp),r2(c.pol-c.bfp),r2(c.pub),r2(c.cost),r2(c.gross),r2(c.net),r4(c.inc1),r4(c.cost1),r4(c.pol1),r4(c.net1),r2(c.hq-c.zc+c.zcs)];
+  const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{t:r.t,l1:r.l1};pfAdd(a,r);L1.set(r.l1,a)}
+  const cuts=pfCuts(PF.tiers),pc=pfCuts(PF.ptiers);
+  const l1=[...L1.values()].map(a=>({a,c:pfCalc(a)})).sort((x,y)=>y.c.n-x.c.n);
+  const all=pfCalc(list.reduce(pfAdd,{}));
+  const sheets=[{name:'说明',headers:['项目','内容'],rows:[['日期（揽收）',`${PF.data.from||PF.from} 至 ${PF.data.to||PF.to}（${days} 天）`],['件范围',pfBizLabel()],['包月费分摊',{ticket:'按票数',flow:'按流向重量段',none:'不分摊'}[PF.zc]],
+     ['结算对象类型',PF.type||'全部'],['搜索',q||'无'],['公共成本',pfPubItems().filter(i=>i.enabled).map(i=>`${i.name} ${i.amount}${i.mode==='ticket'?' 元/票':' 元/月'}${i.start||i.end?`（${i.start||'…'}~${i.end||'…'}）`:''}`).join('；')||'未设置'],
+     ['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计 + 面单加价）+ 面单成本 + 包月费 + 政策（总部实际值）+ 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计'],
+     ['票数',all.n],['真实成本',r2(all.cost)],['纯利',r2(all.net)],['导出时间',new Date().toLocaleString('zh-CN')]]},
+   {name:'结算对象',headers:['结算对象类型','结算对象','规模档（日均票）','利润档（单票纯利）',...cols],rows:l1.map(({a,c})=>[a.t,a.l1,pfTier(c.n/days,cuts),pfPTier(c.net1,pc),...vals(c)])},
+   {name:'面单账号明细',headers:['结算对象类型','结算对象','主客户','面单账号',...cols],rows:list.map(r=>{const c=pfCalc(r);return [r.t,r.l1,r.l2,r.l3,...vals(c)]}).sort((x,y)=>y[4]-x[4])}];
+  const m=PF.mx;if(m&&m.rows){const cell=new Map();for(const r of m.rows){const k=r.prov+'|'+r.band;cell.set(k,pfAdd(cell.get(k)||{prov:r.prov,band:r.band},r))}
+    sheets.push({name:'流向×重量段',headers:['省份','重量段','票数',...cols.slice(3)],rows:[...cell.values()].sort((x,y)=>x.prov.localeCompare(y.prov,'zh')||x.band-y.band).map(a=>{const c=pfCalc(a);return [a.prov,m.bands[a.band],...vals(c).filter((_,i)=>i!==1&&i!==2)]})});
+    sheets[0].rows.push(['流向×重量段范围',PF.sel||PF.type||'全部客户'])}
+  pfDownload(sheets,`客户真实利润_${pfBizLabel()}_${PF.from}_${PF.to}.xlsx`)}
+async function pfDownload(sheets,name){try{const res=await fetch('/api/v2/profit/export',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':st.token},body:JSON.stringify({sheets})});
+  if(!res.ok)throw Error((await res.json()).error||'导出失败');const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},1000)}catch(e){toast(e.message)}}
 
 document.addEventListener('click',async e=>{if(st.page!=='profit')return;const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
   if(d.pfdate){if(d.pfdate==='custom'){PF.preset='custom';render();return}pfPreset(d.pfdate);pfLoad();return}
   if(d.pfzc){PF.zc=d.pfzc;pfRemember();render();return}
+  if(d.pfbiz){PF.biz=d.pfbiz;pfRemember();pfLoad();return}
   if(d.pfmetric){PF.metric=d.pfmetric;pfRemember();pfRefresh();return}
   if(d.pfopen){PF.open.has(d.pfopen)?PF.open.delete(d.pfopen):PF.open.add(d.pfopen);pfRefresh();return}
   if(d.pfsel!==undefined){PF.sel=d.pfsel&&PF.sel!==d.pfsel?d.pfsel:null;pfRefresh();pfLoadMatrix();return}

@@ -24,7 +24,7 @@ class Cube(unittest.TestCase):
                 bill('test-b', DAY, income='3', cost='2.5', zc='0.2', accountUserName='test-客户甲', mainCustomerName='主甲', wayBillName='账号2',
                      provinceName='广东', settleWeight='1.6', buyBillFeeCost='1.05', policyFee='-1', billFineFeePolicy='-1', transitFeePolicy='0',
                      transitFeeCost='1.2', deliveryFeeCost='1.8', valueAddedFeeIncome='0', valueAddedFeeCost='0'),
-                bill('test-c', DAY, income='4', cost='3', zc='0.2', accountUserName='test-客户乙', mainCustomerName='主乙', wayBillName=None, wayBillCode='Z9',
+                bill('test-c', DAY, income='4', cost='3', zc='0.2', accountUserName='test-客户乙', mainCustomerName='主乙', wayBillName=None, wayBillCode='Z9', businessType='集团直链件',
                      provinceName='新疆', settleWeight='12', buyBillFeeCost='1.05', policyFee='0', billFineFeePolicy='0', transitFeePolicy='0',
                      transitFeeCost='1.4', deliveryFeeCost='1.6', valueAddedFeeIncome='0', valueAddedFeeCost='0')]
         ps.process_day(FakePlatform({DAY: rows}, flow_zc='0.3'), self.home, DAY, self.j)
@@ -109,6 +109,27 @@ class Cube(unittest.TestCase):
         for bad, msg in [([{'id': 'a', 'name': '', 'mode': 'ticket', 'amount': 1}], '名称'), ([{'id': 'a', 'name': 'x', 'mode': 'year', 'amount': 1}], '计算方式'),
                          ([{'id': 'a', 'name': 'x', 'mode': 'ticket', 'amount': -1}], '非负'), ([{'id': 'a', 'name': 'x', 'mode': 'ticket', 'amount': 1, 'start': '2026-13'}], '年月')]:
             with self.assertRaisesRegex(ValueError, msg): profit.save_params(self.wh, {'items': bad})
+
+    def test_business_scope_and_schema_upgrade(self):
+        profit.refresh(self.wh, today=DAY)
+        rng = {'from': '2026-10-15', 'to': '2026-10-15'}
+        n = lambda req: sum(r[req['cols'].index('n')] for r in req['rows'])
+        allc = profit.customers(self.wh, rng)
+        self.assertEqual(n(allc), 3); self.assertEqual(dict(map(tuple, allc['biz'])), {'': 2, '集团直链件': 1})
+        self.assertEqual(n(profit.customers(self.wh, {**rng, 'biz': 'nodirect'})), 2)
+        self.assertEqual(n(profit.customers(self.wh, {**rng, 'biz': 'own'})), 0)
+        self.assertEqual(n(profit.matrix(self.wh, {**rng, 'biz': 'nodirect'})), 2)
+        with self.assertRaisesRegex(ValueError, '件范围'): profit.customers(self.wh, {**rng, 'biz': 'x'})
+        st = profit._state(self.wh); st[str(DAY)]['schema'] = 1; profit._save_state(self.wh, st)   # 旧结构的立方体要重算
+        self.assertEqual(profit.stale_days(self.wh, self.wh.version(), DAY), [str(DAY)])
+
+    def test_export_book(self):
+        book = profit.export_book({'sheets': [{'name': '结算/对象?', 'headers': ['名称', '票数'], 'rows': [['=1+1', 3], [None, float('nan')], ['x', True]]}]})
+        self.assertEqual(book, [('结算 对象 ', ['名称', '票数'], [['=1+1', 3], ['', ''], ['x', 'True']])])
+        for bad in ({'sheets': []}, {'sheets': 'x'}, {'sheets': [{'rows': [[1]]*300001}]}):
+            with self.assertRaises(ValueError): profit.export_book(bad)
+        from server import multi_workbook
+        self.assertTrue(multi_workbook(book).startswith(b'PK'))
 
 
 if __name__ == '__main__': unittest.main()

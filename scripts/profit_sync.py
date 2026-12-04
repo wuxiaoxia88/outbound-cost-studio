@@ -73,6 +73,16 @@ class Platform:
                                      'billDateType': 1, 'byShareModel': 2, 'pageSize': 50}).get('list') or []
         return rows[0] if rows else None
 
+    def by_account_user(self, start, end):
+        """平台「结算对象毛利」：只含本网点的件，不含包月费；totalRow 无效，翻到不足一页为止。"""
+        out, page = [], 1
+        while True:
+            rows = self.call('by-account-user', {'startDay': f'{start} 00:00:00', 'endDay': f'{end} 23:59:59', 'billDateType': 1,
+                                                 'byShareModel': 2, 'currentPage': page, 'pageSize': PAGE}).get('list') or []
+            out += rows
+            if len(rows) < PAGE: return out
+            page += 1
+
 
 def sql_str(path): return "'"+str(path).replace("'", "''")+"'"
 
@@ -256,6 +266,71 @@ def notify_cost(url):
     except Exception: pass
 
 
+# 结算对象核对：本地字段表达式（只取本网点的件、扣包月费）↔ 平台字段（平台把退件费从增值成本拆到 returnBillFeeCostOne）
+CUSTOMER_FIELDS = [('收入', 'totalIncome', ('totalIncome',)), ('成本（不含包月费）', 'totalCost-coalesce(zcByFee,0)', ('totalCost',)),
+                   ('中转费（不含包月费）', 'transitFeeCost-coalesce(zcByFee,0)', ('transitFeeCost',)), ('派费', 'deliveryFeeCost', ('deliveryFeeCost',)),
+                   ('面单成本', 'buyBillFeeCost', ('buyBillFeeCost',)), ('面单政策', 'billFineFeePolicy', ('billFineFeePolicyOne',)),
+                   ('中转政策', 'transitFeePolicy', ('transitFeePolicyOne',)), ('增值成本（含退件费）', 'valueAddedFeeCost', ('valueAddedFeeCost', 'returnBillFeeCostOne')),
+                   ('利润（不含包月费）', 'totalProfit+coalesce(zcByFee,0)', ('totalProfit',))]
+CUSTOMER_COUNT_TOLERANCE = (5, Decimal('0.001'))      # 平台汇总滞后的后补件：≤5 票或 ≤0.1%
+PLATFORM_SCOPE = "businessType='本网点的件' AND coalesce(sendStatus,'')<>'未发货'"   # 平台「结算对象毛利」的统计范围
+
+
+def customer_check(local, plat):
+    """逐结算对象比较：票数差在容差内；各金额总额差摊到每票 ≤ 0.001 元。"""
+    rows = []
+    for key in sorted(set(local) | set(plat), key=lambda k: -max(int(dec((local.get(k) or {}).get('n'))), int(dec((plat.get(k) or {}).get('totalBillCount'))))):
+        a, b = local.get(key), plat.get(key)
+        if not a or not b: rows.append({'key': key, 'n': int(dec((a or {}).get('n'))), 'pn': int(dec((b or {}).get('totalBillCount'))), 'missing': '平台' if not b else '本地', 'ok': False, 'items': []}); continue
+        n, pn = dec(a['n']), dec(b['totalBillCount']); dn = n-pn
+        ok = abs(dn) <= max(CUSTOMER_COUNT_TOLERANCE[0], pn*CUSTOMER_COUNT_TOLERANCE[1]); items = []
+        for name, _, pf in CUSTOMER_FIELDS:
+            lv, pv = dec(a[name]), sum((dec(b.get(f)) for f in pf), Decimal(0))
+            unit = (lv-pv)/max(n, Decimal(1)); good = abs(lv-pv) <= Decimal('0.01') or abs(unit) <= PER_BILL_TOLERANCE
+            ok &= good; items.append((name, lv, pv, unit, good))
+        rows.append({'key': key, 'n': int(n), 'pn': int(pn), 'ok': ok, 'items': items})
+    return rows
+
+
+def customer_report(args, platform=None):
+    """按月逐结算对象与平台「结算对象毛利」核对，输出 Markdown（reports/YYYY-MM-customers.md）。"""
+    import duckdb
+    home = Path(args.home).expanduser(); month = dt.date.fromisoformat(args.month+'-01')
+    last = (month+dt.timedelta(days=32)).replace(day=1)-dt.timedelta(days=1)
+    files = sorted((home/'detail'/f'{month:%Y}'/f'{month:%m}').glob('*.parquet'))
+    if not files: raise SyncError('本月尚无盈亏明细')
+    if platform is None:
+        key = json.loads(Path(args.key_file).expanduser().read_text())['apiKey']
+        platform = Platform(HTTP(args.zto_url, {'X-API-Key': key}))
+    con = duckdb.connect()
+    try:
+        cur = con.execute(f"""SELECT coalesce(accountUserTypeStr,'') t, coalesce(accountUserName,'') u, count(*)::VARCHAR n,
+              {', '.join(f'sum({e})::VARCHAR AS "{name}"' for name, e, _ in CUSTOMER_FIELDS)}
+              FROM read_parquet([{', '.join(sql_str(f) for f in files)}]) WHERE {PLATFORM_SCOPE} GROUP BY ALL""")
+        cols = [d[0] for d in cur.description]; local = {(r[0], r[1]): dict(zip(cols, r)) for r in cur.fetchall()}
+        scope = con.execute(f"SELECT coalesce(businessType,'（空）'), count(*) FROM read_parquet([{', '.join(sql_str(f) for f in files)}]) GROUP BY 1 ORDER BY 2 DESC").fetchall()
+    finally: con.close()
+    plat = {(x.get('accountUserTypeStr') or '', '' if x.get('accountUserName') in (None, '-') else x['accountUserName']): x   # 平台无对象写作 -
+            for x in platform.by_account_user(month, last)}
+    rows = customer_check(local, plat); bad = [r for r in rows if not r['ok']]
+    out = [f'# 结算对象核对 {month:%Y-%m}', '', f'- 本地日文件 {len(files)} 天；平台结算对象 {len(plat)} 个；生成 {now()[:19]}',
+           '- 口径：平台「结算对象毛利」只含**本网点的件、已发货**，不含包月费；本地取同样范围，成本、中转费、利润扣除包月费后比较；平台把退件费从增值成本拆出，合并后比较。',
+           '- 本地明细按件类型：' + '、'.join(f'{k} {v:,}' for k, v in scope),
+           f'- 判定：每个结算对象票数差 ≤ {CUSTOMER_COUNT_TOLERANCE[0]} 票或 ≤ 0.1%，各金额差额摊到每票 ≤ {PER_BILL_TOLERANCE} 元（或总差 ≤ 0.01 元）。', '',
+           f'**结论：{len(rows)-len(bad)}/{len(rows)} 个结算对象通过**' + ('' if not bad else f'；未通过：' + '、'.join(f'{r["key"][1]}' for r in bad[:20])), '',
+           '| 类型 | 结算对象 | 本地票数 | 平台票数 | 最大单票差（元） | 结论 |', '|---|---|---:|---:|---:|---|']
+    for r in rows:
+        worst = max(r['items'], key=lambda i: abs(i[3]), default=None)
+        out.append(f'| {r["key"][0]} | {r["key"][1]} | {r["n"]:,} | {r["pn"]:,} | ' + (f'{worst[3]:+.5f}（{worst[0]}）' if worst else '—') +
+                   f' | {"✓" if r["ok"] else "✗ 仅" + ("本地" if r.get("missing") == "平台" else "平台") + "有" if r.get("missing") else "✗"} |')
+    for r in [x for x in rows if x['items']][:3] + [x for x in bad if x['items']]:
+        out += ['', f'## {"✗ " if not r["ok"] else ""}{r["key"][1]}（{r["key"][0]}，本地 {r["n"]:,} 票，平台 {r["pn"]:,} 票）', '', '| 项目 | 本地 | 平台 | 差额摊到每票 | 结论 |', '|---|---:|---:|---:|---|']
+        out += [f'| {name} | {lv:,.2f} | {pv:,.2f} | {unit:+.5f} | {"✓" if good else "✗"} |' for name, lv, pv, unit, good in r['items']]
+    text = '\n'.join(out)+'\n'
+    target = home/'reports'/f'{month:%Y-%m}-customers.md'; target.parent.mkdir(parents=True, exist_ok=True); target.write_text(text)
+    print(text); return 0 if not bad else 1
+
+
 def month_report(args, platform=None):
     """按月汇总本地明细，与平台月汇总对比，输出 Markdown。"""
     import duckdb
@@ -314,11 +389,13 @@ def main():
     go = sub.add_parser('run'); go.add_argument('--from', dest='start'); go.add_argument('--to', dest='end')
     go.add_argument('--budget', type=int, default=50, help='超过多少分钟不再开始新日期；0 不限')
     rep = sub.add_parser('report'); rep.add_argument('--month', required=True, help='YYYY-MM')
+    cus = sub.add_parser('customers', help='逐结算对象与平台「结算对象毛利」核对'); cus.add_argument('--month', required=True, help='YYYY-MM')
     st = sub.add_parser('status'); st.add_argument('--days', type=int, default=10)
     args = p.parse_args()
     try:
         if args.command == 'run': return run(args)
         if args.command == 'report': return month_report(args)
+        if args.command == 'customers': return customer_report(args)
         home = Path(args.home).expanduser()
         if not (home/'profit_sync.duckdb').exists(): print('尚无盈亏同步记录'); return 0
         with process_lock(home):

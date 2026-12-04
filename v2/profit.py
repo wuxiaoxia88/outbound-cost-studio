@@ -15,6 +15,8 @@ import time
 
 SHIP_RECHECK_DAYS = 45      # 出港库版本变化时，只重算最近 45 天（出港复核与巡检窗口内）
 WEIGHT_CAP = 30             # 0.1kg 格子上限，超过归入 30.1
+CUBE_SCHEMA = 2             # 立方体结构版本：2 = 增加件类型 biz；结构变化时全部重算
+SCOPES = {'all': None, 'nodirect': "coalesce(biz,'') NOT IN ('集团直链件','散件直链件')", 'own': "biz='本网点的件'"}   # 件范围
 MEASURES = ('n', 'm', 'inc', 'base', 'otr', 'odp', 'owf', 'bb', 'zc', 'zf', 'pol', 'bfp', 'tfp', 'hq', 'wt')
 _lock = threading.Lock()
 _params_lock = threading.Lock()
@@ -47,7 +49,7 @@ def stale_days(wh, version, today=None):
     today = today or dt.date.today(); state = _state(wh); out = []
     for day, f in detail_files(wh).items():
         s = state.get(day); mtime = f.stat().st_mtime
-        if not s or s.get('mtime') != mtime: out.append(day)
+        if not s or s.get('mtime') != mtime or s.get('schema') != CUBE_SCHEMA: out.append(day)
         elif s.get('version') != version and dt.date.fromisoformat(day) >= today-dt.timedelta(days=SHIP_RECHECK_DAYS): out.append(day)
     return out
 
@@ -63,7 +65,7 @@ def build_day(c, wh, day, src):
       j AS (SELECT p.*, s.waybill IS NOT NULL AS matched, coalesce(s.tr,0) tr, coalesce(s.dp,0) dp, coalesce(s.wf,0) wf,
                    coalesce(s.w, p.settleWeight, 0) AS w FROM p LEFT JOIN s ON s.waybill=p.billCode)
       SELECT billDate AS day, coalesce(accountUserTypeStr,'') AS t, coalesce(accountUserName,'') AS l1, coalesce(mainCustomerName,'') AS l2,
-             coalesce(NULLIF(wayBillName,''), wayBillCode, '') AS l3, coalesce(provinceName,'') AS prov,
+             coalesce(NULLIF(wayBillName,''), wayBillCode, '') AS l3, coalesce(provinceName,'') AS prov, coalesce(businessType,'') AS biz,
              CAST(CASE WHEN w<=0 THEN 0 WHEN w>{WEIGHT_CAP} THEN {WEIGHT_CAP}+0.1 ELSE ceil(w*10)/10 END AS DECIMAL(6,1)) AS wcell,
              count(*) AS n, count(*) FILTER (WHERE matched) AS m,
              sum(totalIncome-coalesce(valueAddedFeeIncome,0)) AS inc,
@@ -91,7 +93,7 @@ def refresh(wh, days=None, today=None):
                     if not f: continue
                     mtime = f.stat().st_mtime
                     build_day(c, wh, day, f)
-                    state[day] = {'mtime': mtime, 'version': version}
+                    state[day] = {'mtime': mtime, 'version': version, 'schema': CUBE_SCHEMA}
                     _save_state(wh, state); _job['done'] += 1
                 for day in set(state)-set(files):          # 明细被删除的日期
                     (home(wh)/'cube'/f'{day}.parquet').unlink(missing_ok=True); state.pop(day)
@@ -193,13 +195,19 @@ def _pub_join(rates):
 def _cube(wh):
     files = sorted((home(wh)/'cube').glob('*.parquet'))
     if not files: raise ValueError('尚无盈亏数据，请先同步盈亏明细')
-    return 'read_parquet([' + ','.join(sql_str(f) for f in files) + '])'
+    return 'read_parquet([' + ','.join(sql_str(f) for f in files) + '], union_by_name=true)'   # 结构升级重算期间新旧文件并存
 
 
 def _range(req):
     a, b = dt.date.fromisoformat(req['from']), dt.date.fromisoformat(req['to'])
     if b < a: raise ValueError('日期范围无效')
     return a, b
+
+
+def _scope(req):
+    k = req.get('biz') or 'all'
+    if k not in SCOPES: raise ValueError('件范围无效')
+    return [SCOPES[k]] if SCOPES[k] else []
 
 
 def _sums(): return ', '.join(f'sum({k})::DOUBLE AS {k}' for k in MEASURES) + ', sum(n*coalesce(r.rate,0))::DOUBLE AS pub'
@@ -224,12 +232,30 @@ def customers(wh, req):
         c = wh.cursor()
         try:
             cube = _cube(wh); rates = pub_rates(c, cube, params(wh)['items'], a, b); join, jargs = _pub_join(rates)
-            cur = c.execute(f"SELECT t, l1, l2, l3, {_sums()} FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? GROUP BY ALL", jargs+[a, b])
+            where = ' AND '.join(['day BETWEEN ? AND ?']+_scope(req))
+            cur = c.execute(f"SELECT t, l1, l2, l3, {_sums()} FROM {cube} LEFT JOIN {join} WHERE {where} GROUP BY ALL", jargs+[a, b])
             cols = [d[0] for d in cur.description]
             rows = cur.fetchall()
-            days = c.execute(f"SELECT count(DISTINCT day), min(day), max(day) FROM {_cube(wh)} WHERE day BETWEEN ? AND ?", [a, b]).fetchone()
+            days = c.execute(f"SELECT count(DISTINCT day), min(day), max(day) FROM {cube} WHERE day BETWEEN ? AND ?", [a, b]).fetchone()
+            biz = c.execute(f"SELECT biz, sum(n)::BIGINT FROM {cube} WHERE day BETWEEN ? AND ? GROUP BY 1 ORDER BY 2 DESC", [a, b]).fetchall()
         finally: c.close()
-    return {'cols': cols, 'rows': [list(r) for r in rows], 'pubRates': rates, 'days': days[0], 'from': str(days[1]) if days[1] else None, 'to': str(days[2]) if days[2] else None}
+    return {'cols': cols, 'rows': [list(r) for r in rows], 'pubRates': rates, 'biz': [list(x) for x in biz], 'days': days[0], 'from': str(days[1]) if days[1] else None, 'to': str(days[2]) if days[2] else None}
+
+
+def export_book(req):
+    """前端已换算好的表格写成 xlsx；只接受文本和数字，行数设上限。"""
+    sheets = req.get('sheets')
+    if not isinstance(sheets, list) or not 1 <= len(sheets) <= 8: raise ValueError('导出内容无效')
+    out, total = [], 0
+    for sh in sheets:
+        name = str(sh.get('name') or '').strip()[:31] or f'表{len(out)+1}'
+        for ch in '[]:*?/\\': name = name.replace(ch, ' ')
+        headers, rows = sh.get('headers') or [], sh.get('rows') or []
+        total += len(rows)
+        if total > 300000: raise ValueError('导出行数过多，请缩小范围')
+        clean = lambda v: ('' if not math.isfinite(v) else v) if isinstance(v, (int, float)) and not isinstance(v, bool) else '' if v is None else str(v)
+        out.append((name, [str(h) for h in headers], [[clean(v) for v in r] for r in rows]))
+    return out
 
 
 def matrix(wh, req):
@@ -238,7 +264,7 @@ def matrix(wh, req):
     edges = sorted(float(x) for x in req.get('edges') or [0.5, 1, 2, 3, 5, 10])
     if not edges or len(edges) > 40: raise ValueError('重量段数量无效')
     band = 'CASE ' + ' '.join(f'WHEN wcell<={e} THEN {i}' for i, e in enumerate(edges)) + f' ELSE {len(edges)} END'
-    where, args = ['day BETWEEN ? AND ?'], [a, b]
+    where, args = ['day BETWEEN ? AND ?']+_scope(req), [a, b]
     for k in ('t', 'l1', 'l2', 'l3'):
         if req.get(k) is not None: where.append(f'{k}=?'); args.append(req[k])
     with wh.activity():
