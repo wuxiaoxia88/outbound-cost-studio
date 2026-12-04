@@ -93,6 +93,7 @@ function renderPage(){
   renderAppearance();hideTip();
   if(st.page==='quote'){renderQuote();return}
   if(st.page==='profit'){renderProfit();return}
+  if(st.page==='cquote'){renderCQuote();return}
   if(st.page==='data'){$('#app').innerHTML=(mobileLayout()?mobileSettings():settingsPage()+appearancePanel()+zoneEditor()+bandSchemesPanel());renderAppearance();return}
   renderAppearance();hideTip();
   const r=st.result;
