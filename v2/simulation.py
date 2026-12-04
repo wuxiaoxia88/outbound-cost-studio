@@ -5,6 +5,7 @@ import math
 from . import rules
 
 DEFAULT = {
+    'policy': {'on':True},
     'subsidy': {'on':False,'v':.2}, 'operation': {'on':False,'v':.35},
     'management': {'on':False,'v':0}, 'puhui': {'on':False,'v':1.044},
     'w115': {'on':False,'v':.4}, 'w13': {'on':False,'base':0,'v':.35},
@@ -12,8 +13,19 @@ DEFAULT = {
     'idle': {'on':False,'target':0,'v':.5}, 'custom': {'on':False,'v':.8},
     'service': {'on':False,'v':2}, 'addon': {'on':False},
 }
-LABELS = dict(zip(DEFAULT, ['一客一价补贴','操作成本','管理成本','新普惠返利','1–1.5kg 补贴',
+LABELS = dict(zip(DEFAULT, ['面单政策（总部明细）','一客一价补贴','操作成本','管理成本','新普惠返利','1–1.5kg 补贴',
     '1–3kg 超基数补贴','通票扣减','重货考核','市场闲置费','返利（手工）','售后客服成本','退改附加成本摊入客户成本']))
+# 面单政策按总部明细逐票计入后，这些手工政策项已包含在内，开着也不再重复计算。
+COVERED = ('subsidy', 'puhui', 'w115', 'w13', 'tongpiao')
+
+
+def effective(sm, K):
+    """实际生效的模拟项：没有总部明细时面单政策不生效；面单政策生效时手工政策项让位。"""
+    out = {k: dict(v) for k, v in sm.items()}
+    if not (K or {}).get('policy'): out['policy']['on'] = False
+    if out['policy']['on']:
+        for k in COVERED: out[k]['on'] = False
+    return out
 
 
 def validate(value=None):
@@ -76,7 +88,7 @@ def constants(ctx,sm):
     tiers=[(2,.31),(4,.305),(6,.29),(8,.285),(10,.28),(12,.275),(14,.27),(16,.265),(None,.26)]
     i=next(i for i,(hi,_) in enumerate(tiers) if hi is None or daily<=hi*10000)
     hi,ratio=tiers[i]
-    return {'n':n,'n13':n13,'n3':n3,'w3':w3,'t3':t3,'heavyAmount':amt,'heavy':-amt/n3 if n3 else 0,
+    return {'policy':bool(ctx['settings'].get('policyData')),'n':n,'n13':n13,'n3':n3,'w3':w3,'t3':t3,'heavyAmount':amt,'heavy':-amt/n3 if n3 else 0,
             'w13':max(0,n13-sm['w13']['base'])*sm['w13']['v']/n13 if n13 else 0,
             'idle':max(0,sm['idle']['target']-n)*sm['idle']['v']/n if n else 0,
             'days':days,'daily':daily,'tier':{'lo':i*2,'hi':hi,'ratio':ratio,'value':round((1-ratio)*1.45,4)}}
@@ -95,11 +107,13 @@ def per(k,u,sm,K):
 
 def effects(cb,sm,K,addon=0,units=None):
     from . import analysis as a
+    sm=effective(sm,K)
     out={k:[] for k in DEFAULT}
     for cp in cb.values():
         for q,v in cp.items():
             if units is not None and q not in units:continue
             for k in DEFAULT:out[k].append(v[a.N]*per(k,(q+1)//2,sm,K))
+            if sm['policy']['on']:out['policy'].append(v[a.REB]/10000)
             if sm['subsidy']['on']:out['subsidy'].append(-v[a.SUBN]/10000*sm['subsidy']['v'])
             out['addon'].append(addon*v[a.N])
     return {k:math.fsum(v) for k,v in out.items()}
@@ -146,8 +160,11 @@ def apply(result,ctx,cb,heat_cb,sm):
     for p in r['distribution']:
         v=total_effect(cb,sm,K,addon,(p['u']*2-1,p['u']*2));p.update(adjusted(p,v))
     eff['service']=ret['service']
-    r['simulation']={'items':sm,'count':sum(x['on'] for x in sm.values()),'constants':K,'effects':eff,
-                     'adjustment':amount,'per':amount/t['n'] if t['n'] else None}
+    live=effective(sm,K);cover=[sum(ctx['policyCover'].get(x,(0,0,0))[i] for x in (ctx['policyCover'] if r['mode']=='all' else names)) for i in range(3)]
+    r['simulation']={'items':sm,'count':sum(x['on'] for x in live.values()),'live':{k:x['on'] for k,x in live.items()},'constants':K,'effects':eff,
+                     'adjustment':amount,'per':amount/t['n'] if t['n'] else None,
+                     'policy':{'actual':cover[0],'estimated':cover[1],'none':cover[2],'data':ctx['settings'].get('policyData') and
+                               {k:ctx['settings']['policyData'][k] for k in ('first','last')}}}
     group=r.get('cluster');r['aftersales']={**ret,'network':netret,'group':returns(ctx,group['members'],validate()) if group else None}
     # Table unit-cost columns intentionally stay at bill values.
     for s in r.get('ranking',[])+r.get('comparison',[]):
@@ -156,11 +173,13 @@ def apply(result,ctx,cb,heat_cb,sm):
     return r
 
 
-def sql(sm,K):
-    """Same per-weight rules as the cube path, without per-ticket rounding."""
-    parts=[];u='ceil(weight*10-1e-9)'
+def sql(sm,K,policy_column=True):
+    """Same per-weight rules as the cube path, without per-ticket rounding.
+    policy_column=False：查询里没有 pol_amt（直接读 ship 的旧路径），面单政策不计。"""
+    sm=effective(sm,K if policy_column else {});parts=[];u='ceil(weight*10-1e-9)'
+    if sm['policy']['on']:parts.append('coalesce(pol_amt,0)')
     for k in DEFAULT:
-        if not sm[k]['on'] or k in ('service','addon','subsidy'):continue
+        if not sm[k]['on'] or k in ('service','addon','subsidy','policy'):continue
         if k=='w115':parts.append('CASE WHEN '+u+' BETWEEN 11 AND 15 THEN '+repr(-sm[k]['v'])+' ELSE 0 END')
         elif k=='w13':parts.append('CASE WHEN '+u+' BETWEEN 11 AND 30 THEN '+repr(-K[k])+' ELSE 0 END')
         elif k=='heavy':parts.append('CASE WHEN '+u+'>=31 THEN '+repr(K[k])+' ELSE 0 END')

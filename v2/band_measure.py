@@ -188,6 +188,6 @@ def cell(cur, wh, ctx, req, version):
         for city in cities:city['ref']=a.reference(own.get(city['flow'],{}),cn.get(city['flow'],{}),units)
     eff=simulation.effects({p:cb.get(p,{}) for p in flows},sm,K,addon,units)
     return {'version':version,'scope':ctx['settings']['scope'],'level':level,'flows':flows,'band':{'lo':lo,'hi':hi},'total':t,'ref':ref,'gap':t['avgSystem']-ref['system'] if t['n'] and ref['system'] is not None else None,
-            'simulationLines':[{'key':k,'name':simulation.LABELS[k],'total':eff[k],'per':eff[k]/t['n'] if t['n'] else None} for k in sm if sm[k]['on'] and k!='service'],
+            'simulationLines':[{'key':k,'name':simulation.LABELS[k],'total':eff[k],'per':eff[k]/t['n'] if t['n'] else None} for k,on in simulation.effective(sm,K).items() if on['on'] and k!='service'],
             'cities':cities,'rows':rows,'page':page,'pageSize':limit,'totalRows':t['n'],
             'quoteScope':{'customers':'all' if all_view else names,'flows':flows,'band':{'lo':lo,'hi':hi},**ctx['settings']['scope']}}

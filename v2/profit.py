@@ -99,6 +99,7 @@ def refresh(wh, days=None, today=None):
                 for day in set(state)-set(files):          # 明细被删除的日期
                     (home(wh)/'cube'/f'{day}.parquet').unlink(missing_ok=True); state.pop(day)
                 _save_state(wh, state)
+                build_policy(c, wh)                        # 成本分析用的逐票面单政策（明细未变则跳过）
                 result = {'state': 'done', 'rebuilt': len(todo), 'seconds': round(time.monotonic()-t, 1)}
                 _job.clear(); _job.update(result, finished=dt.datetime.now().isoformat(timespec='seconds'))
                 return result
@@ -106,6 +107,80 @@ def refresh(wh, days=None, today=None):
     except Exception as ex:
         _job.clear(); _job.update(state='error', message=str(ex)); raise
     finally: _lock.release()
+
+
+# ---------- 成本分析用的面单政策：逐票实际值 + 估算费率（profit/policy/，不写主库） ----------
+# 面单政策 = 总部盈亏明细 billFineFeePolicy（负数为返利）。成本分析按运单号逐票套用；明细未到的日期、
+# 或总部明细里没有的运单，按同月（明细之后的日期用最近 14 天）同面单账号、同重量段的平均值估算，
+# 该账号该段不足 30 票时用全网点同段平均。最早明细之前的月份不计（没有依据）。
+POLICY_RECENT_DAYS = 14
+POLICY_MIN_N = 30
+
+
+def policy_seg(w):
+    """政策重量段：≤1、1~1.5、1.5~3、>3kg（与 1~1.5kg 补贴、1~3kg 基数政策的边界一致）。"""
+    return f'CASE WHEN {w}<=1 THEN 1 WHEN {w}<=1.5 THEN 2 WHEN {w}<=3 THEN 3 ELSE 4 END'
+
+
+def _policy_paths(wh):
+    d = home(wh)/'policy'
+    return d/'waybill.parquet', d/'rates.parquet', d/'cost.json'
+
+
+def policy_data(wh):
+    """成本分析需要的政策文件；没有总部明细时返回 None。"""
+    wb, rt, meta = _policy_paths(wh)
+    try: m = json.loads(meta.read_text())
+    except (OSError, ValueError): return None
+    if not wb.exists() or not rt.exists(): return None
+    return {'waybill': str(wb), 'rates': str(rt), 'first': m['first'], 'last': m['last'], 'stamp': m['stamp']}
+
+
+def build_policy(c, wh):
+    files = detail_files(wh); wb, rt, meta = _policy_paths(wh)
+    if not files:
+        for p in (wb, rt, meta): p.unlink(missing_ok=True)
+        return None
+    stamp = f"{len(files)}-{max(f.stat().st_mtime for f in files.values())}"
+    cur = policy_data(wh)
+    if cur and cur['stamp'] == stamp: return cur
+    wb.parent.mkdir(parents=True, exist_ok=True)
+    src = '[' + ','.join(sql_str(f) for f in files.values()) + ']'
+    first, last = min(files), max(files)
+    recent = (dt.date.fromisoformat(last)-dt.timedelta(days=POLICY_RECENT_DAYS-1)).isoformat()
+    t1, t2 = wb.with_name('waybill.parquet.tmp'), rt.with_name('rates.parquet.tmp')
+    c.execute(f"""COPY (SELECT billCode AS pw_bill, CAST(max(billDate) AS DATE) AS pw_d, CAST(arg_max(coalesce(billFineFeePolicy,0), billDate) AS DOUBLE) AS pw_amt
+      FROM read_parquet({src}) WHERE billCode IS NOT NULL GROUP BY 1 ORDER BY pw_d) TO {sql_str(t1)} (FORMAT PARQUET, COMPRESSION ZSTD)""")
+    c.execute(f"""COPY (
+      WITH p AS (SELECT CAST(billDate AS DATE) AS d, coalesce(wayBillCode,'') AS acc, {policy_seg('coalesce(settleWeight,0)')} AS seg,
+                        coalesce(billFineFeePolicy,0) AS a FROM read_parquet({src})),
+      k AS (SELECT substr(CAST(d AS VARCHAR),1,7) AS k, acc, seg, a FROM p
+            UNION ALL SELECT 'recent', acc, seg, a FROM p WHERE d >= DATE '{recent}')
+      SELECT k AS pr_k, acc AS pr_acc, seg AS pr_seg, count(*) AS pr_n, CAST(sum(a) AS DOUBLE) AS pr_amt FROM k WHERE acc<>'' GROUP BY 1,2,3
+      UNION ALL SELECT k, '', seg, count(*), CAST(sum(a) AS DOUBLE) FROM k GROUP BY 1,3) TO {sql_str(t2)} (FORMAT PARQUET, COMPRESSION ZSTD)""")
+    os.replace(t1, wb); os.replace(t2, rt)
+    tmp = meta.with_name('cost.json.tmp')
+    tmp.write_text(json.dumps({'first': first, 'last': last, 'recentFrom': recent, 'stamp': stamp, 'built': dt.datetime.now().isoformat(timespec='seconds')}))
+    os.replace(tmp, meta)
+    return policy_data(wh)
+
+
+def policy_sql(pd, start=None, end=None):
+    """成本分析 base_sql 的政策列（pol_amt 元/票，pol_src 1 实际 / 2 估算 / 0 无依据），接在 s0 之后。
+    start/end：分析期间；逐票明细按揽收日前后放宽 10 天读取（寄件、交件与揽收日可能差几天），减少关联量。"""
+    if not pd: return 'CAST(NULL AS DOUBLE) AS pol_amt, 0 AS pol_src FROM s0'
+    cond = []
+    if start: cond.append(f"pw_d >= DATE '{dt.date.fromisoformat(start)-dt.timedelta(days=10)}'")
+    if end: cond.append(f"pw_d <= DATE '{dt.date.fromisoformat(end)+dt.timedelta(days=10)}'")
+    wb = f"(SELECT pw_bill, pw_amt FROM read_parquet({sql_str(pd['waybill'])})" + (' WHERE ' + ' AND '.join(cond) if cond else '') + ')'
+    d = 'coalesce(s0.send_day, s0.day)'
+    key = f"CASE WHEN {d} > DATE '{pd['last']}' THEN 'recent' WHEN {d} >= DATE '{pd['first']}' THEN substr(CAST({d} AS VARCHAR),1,7) END"
+    seg = policy_seg('coalesce(s0.weight,0)')
+    est = f'coalesce(CASE WHEN ra.pr_n >= {POLICY_MIN_N} THEN ra.pr_amt/ra.pr_n END, rs.pr_amt/rs.pr_n)'
+    return (f'coalesce(pw.pw_amt, {est}) AS pol_amt, CASE WHEN pw.pw_amt IS NOT NULL THEN 1 WHEN {est} IS NOT NULL THEN 2 ELSE 0 END AS pol_src '
+            f"FROM s0 LEFT JOIN {wb} pw ON pw.pw_bill = s0.waybill "
+            f"LEFT JOIN read_parquet({sql_str(pd['rates'])}) ra ON ra.pr_k = {key} AND ra.pr_acc = coalesce(s0.account,'') AND ra.pr_seg = {seg} "
+            f"LEFT JOIN read_parquet({sql_str(pd['rates'])}) rs ON rs.pr_k = {key} AND rs.pr_acc = '' AND rs.pr_seg = {seg}")
 
 
 def start_refresh(wh):

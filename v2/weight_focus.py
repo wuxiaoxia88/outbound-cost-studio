@@ -335,7 +335,7 @@ def breakdown(wh,req):
         cb={p:cb[p] for p in cell_flows if p in cb}
         upper=max((q for cp in cb.values() for q in cp),default=0) if math.isinf(hi) else round(hi*20)
         amount=simulation.total_effect(cb,sm,K,addon,range(round(lo*20)+1,upper+1))
-        sim={'count':sum(x['on'] for x in sm.values()),'total':amount,
+        sim={'count':sum(x['on'] for x in simulation.effective(sm,K).values()),'total':amount,
              'perTicket':amount/own['n'] if own['n'] else None,'perKg':amount/own['w'] if own['w'] else None}
         return {'version':version,'flows':flows,'band':b,'cost':with_fit(own,None if all_view else names),'network':with_fit(net,None),'simulation':sim,'singleCustomer':not all_view,'fallbackRange':wide['settings']['scope']['weightRange'],'basis':'正常件账单分项及拟合未含模拟；实际合计另加成本模拟；返利单列；税口径沿用原账单'}
 

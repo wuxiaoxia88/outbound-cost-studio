@@ -195,6 +195,10 @@ class Warehouse:
         cfg.update(json.loads((c or self.cursor()).execute("SELECT value FROM meta WHERE key='config'").fetchone()[0]))
         from .regions import validate
         cfg['regionGroups'] = validate(cfg.get('regionGroups'))
+        if 'simulation' in cfg:                   # 旧版保存的默认值补齐新增项（如面单政策，默认开）
+            from . import simulation
+            try: cfg['simulation'] = simulation.validate(cfg['simulation'])
+            except ValueError: pass
         return cfg
 
     def validate_config(self, cfg):

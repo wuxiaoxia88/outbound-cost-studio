@@ -13,7 +13,7 @@ import re
 import threading
 import time
 
-from . import rules, simulation, history, regions, weight_focus
+from . import rules, simulation, history, regions, weight_focus, profit
 
 FIELDS = ('n', 'w', 'fee', 'disp', 'tran', 'mf', 'system', 'subsidy', 'rebate', 'adj', 'subN')
 SIZE = len(FIELDS)
@@ -104,7 +104,8 @@ def settings(wh, req, cur):
     return {'scope': f, 'costUnitLine':cfg.get('costUnitLine',3), 'regionGroups':region_config, 'parameters': parameters(req.get('analysis', cfg.get('analysis'))),
             'policies': rules.policies(cost.get('subsidyPolicies', cfg['subsidyPolicies'])),
             'deductRebate': bool(cost.get('deductRebate', cfg.get('deductRebate'))),
-            'adjustments': rules.adjustments(cost.get('adjustments', cfg.get('adjustments')))}
+            'adjustments': rules.adjustments(cost.get('adjustments', cfg.get('adjustments'))),
+            'policyData': profit.policy_data(wh)}
 
 
 def base_sql(s, masked=True):
@@ -112,15 +113,16 @@ def base_sql(s, masked=True):
     if masked:
         where.append('(flags & %d)=0' % rules.exclude_mask(s['scope']['excludeRules']))
     # V3.1 bill-only cube. Scenario amounts are overlaid after aggregation.
-    return ("WITH s AS (SELECT *, coalesce(fee,0) AS actual, 0 AS sub, 0 AS extra FROM ship WHERE "
-            + ' AND '.join(where) + ')', args)
+    # pol_amt：逐票面单政策（总部实际或估算，负数为返利），只作为“面单政策”模拟项叠加，不改账单列。
+    return ("WITH s0 AS (SELECT * FROM ship WHERE " + ' AND '.join(where) + '), '
+            "s AS (SELECT s0.*, coalesce(fee,0) AS actual, 0 AS sub, 0 AS extra, " + profit.policy_sql(s.get('policyData'), s['scope'].get('start'), s['scope'].get('end')) + ')', args)
 
 
 def read_cubes(cur, s, level='province', customers=None, network_only=False):
     sql, args = base_sql(s)
     flow = "coalesce(province,'')" if level == 'province' else "coalesce(province,'')||'/'||coalesce(city,'')"
     cols = ('weight', 'actual', 'dispatch', 'transit', 'waybill_fee', 'fee', 'sub',
-            '0', 'extra', "CASE WHEN subsidy='一客一价' THEN 1 ELSE 0 END")
+            'pol_amt', 'extra', "CASE WHEN subsidy='一客一价' THEN 1 ELSE 0 END")
     customer_expr="''" if network_only else "coalesce(customer,'')"
     where=''
     if customers is not None:
@@ -355,8 +357,12 @@ def build_data(cur, s):
     ctx['dateRange']=[str(x) if x else None for x in cur.execute('SELECT min('+col+'),max('+col+') FROM ship WHERE '+' AND '.join(where),args).fetchone()]
     sql, args = base_sql(s)
     ctx['activeDates'] = defaultdict(set)
-    for name, day in cur.execute(sql+" SELECT coalesce(customer,''),send_day FROM s WHERE send_day IS NOT NULL GROUP BY 1,2",args).fetchall():
-        ctx['activeDates'][name].add(day)
+    ctx['policyCover'] = defaultdict(lambda: [0, 0, 0])       # 面单政策依据：实际 / 估算 / 无依据 票数
+    q = " SELECT coalesce(customer,''),send_day,count(*) FILTER (WHERE pol_src=1),count(*) FILTER (WHERE pol_src=2),count(*) FILTER (WHERE pol_src=0) FROM s GROUP BY 1,2"
+    for name, day, *cover in cur.execute(sql+q,args).fetchall():
+        if day is not None: ctx['activeDates'][name].add(day)
+        for i, x in enumerate(cover): ctx['policyCover'][name][i] += x
+    ctx['policyCover'] = dict(ctx['policyCover'])
     return ctx
 
 

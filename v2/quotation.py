@@ -85,7 +85,7 @@ def _base_preview(wh, req, c, version):
     addon=ret['per'] if include_addon else 0
     # The quote checkbox alone controls aftersales allocation; the analysis addon
     # switch is deliberately omitted so a quote never allocates it twice.
-    expr=simulation.sql(sm,K)
+    expr=simulation.sql(sm,K,False)
     sub,sa=('0',[]) if subsidy_mode=='existing' else rules.subsidy_sql(s['policies'],target=subsidy)
 
     where, args = rules.filter_sql(s['scope'])

@@ -23,7 +23,7 @@ class Simulation(unittest.TestCase):
              'adjustments':[{'id':'o','name':'操作成本','amount':.41,'sign':1,'enabled':True},
                             {'id':'m','name':'管理成本','amount':.07,'sign':1,'enabled':False},
                             {'id':'r','name':'返利','amount':.93,'sign':-1,'enabled':True}]}
-        m=s.migrated(cfg);self.assertFalse(any(x['on'] for x in m.values()))
+        m=s.migrated(cfg);self.assertFalse(any(x['on'] for k,x in m.items() if k!='policy'));self.assertTrue(m['policy']['on'])   # 面单政策默认开（有总部明细才生效）
         self.assertEqual([m[k]['v'] for k in ('subsidy','operation','management','custom')],[.19,.41,.07,.93])
     def test_return_bill_import_backfill_and_one_time_migration(self):
         self.load([self.normal('n'),self.ret('r',rb=1.234)])
@@ -50,7 +50,7 @@ class Simulation(unittest.TestCase):
         self.wh.save_config({**self.wh.config(),'deductRebate':True,'adjustments':[{'id':'o','name':'操作成本','amount':99,'sign':1}]})
         r=self.call();self.assertEqual(r['overview']['avg'],2);self.assertEqual(r['simulation']['count'],0)
         quote=q.preview(self.wh,{'customers':['甲'],'target':'甲'})
-        self.assertFalse(any(x['on'] for x in quote['simulation'].values()))
+        self.assertFalse(any(x['on'] for k,x in quote['simulation'].items() if k!='policy'))
     def test_weight_boundaries_and_subsidy_tag(self):
         weights=[1,1.0001,1.5,1.5001,3,3.0001]
         self.load([self.normal(str(i),weight=w,subsidy='一客一价' if i%2==0 else '') for i,w in enumerate(weights)])
