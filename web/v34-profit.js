@@ -119,7 +119,7 @@ function pfScope(){const s=PF.status,types=PF.data?[...new Set(PF.data.rows.map(
   <div class="field act-field">${btn('导出 Excel','data-pfexport '+(PF.data?'':'disabled'))}</div>
   <span role="status" class="hint" style="margin-left:auto">${PF.loading?'正在更新…':PF.data?`${esc(PF.data.from||PF.from)} 至 ${esc(PF.data.to||PF.to)} · ${PF.data.days} 天`:''}</span></div></section>`}
 function pfNotes(all){const s=PF.status,sync=s?.sync||{};
-  return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计 + 面单加价）+ 面单成本 + 包月费 + 政策（总部实际值，负数为补贴）+ 公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。</p>
+  return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值，负数为补贴）+ 公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。</p>
   <p class="hint">盈亏数据按总部 T-3 周期同步${sync.finished?`，最近一次 ${esc(String(sync.finished).slice(0,16).replace('T',' '))}`:''}${s?.stale?` · ${s.stale} 天待重算 ${btn('立即重算','data-pfrefresh')}`:''}${pfPolicyPending()?' · <span class="badge warn">所选月份政策未回算</span> 部分政策日结 90%，次月 10 日左右回算补齐':''}${all.n&&all.m<all.n?` · ${int(all.n-all.m)} 票无出港账单（按总部口径）`:''}${PF.data?.biz?.length?` · 件类型：${PF.data.biz.map(([k,n])=>esc(k||'（空）')+' '+int(n)).join('、')}${PF.biz!=='all'?`（当前：${pfBizLabel()}）`:''}`:''}</p></section>`}
 function pfKpis(a,days){const per=v=>a.n?v/a.n:0,k=(label,v,sub,cls='')=>`<div class="kpi"><span class="k">${label}</span><span class="v num ${cls}">${v}</span><span class="s">${sub}</span></div>`;
   return `<section class="kpis pf-kpis">${k('票数',int(a.n),'日均 '+int(a.n/days))}${k('收入（不含增值）',int(a.inc),'单票 '+f3(per(a.inc)))}${k('真实成本',int(a.cost),'单票 '+f3(per(a.cost)))}${k('其中政策补贴',int(a.pol),'单票 '+f3(per(a.pol)))}
@@ -131,8 +131,8 @@ function pfTierPanel(cust,all){const c=pfCuts(PF.tiers),pc=pfCuts(PF.ptiers);
    <div class="pf-tierin"><label>规模（日均票）<input class="pf-in" id="pfTiers" value="${esc(PF.tiers)}"></label></div>${table(grp(x=>pfTier(x.day,c)),pfTierOrder(c),'日均票量')}
    <div class="pf-tierin"><label>利润（单票纯利，元）<input class="pf-in" id="pfPTiers" value="${esc(PF.ptiers)}"></label></div>${table(grp(x=>pfPTier(x.net1,pc)),pfPTierOrder(pc),'单票纯利')}</div>`}
 function pfMix(list){const rows=PF.sel?list.filter(r=>r.l1===PF.sel):list,a=pfCalc(rows.reduce(pfAdd,{})),n=a.n||1;
-  const unm=a.base-((a.otr||0)+(a.odp||0)+(a.owf||0));
-  const parts=[['出港中转费',a.otr],['出港派费',a.odp],['面单加价（账单）',a.owf],['无账单件 中转+派费',unm],['面单成本',a.bb],['包月费',a.zcs],['面单政策',a.bfp],['中转及其他政策',a.pol-a.bfp],['公共成本',a.pub]];
+  const unm=a.base-((a.otr||0)+(a.odp||0));
+  const parts=[['出港中转费',a.otr],['出港派费',a.odp],['无账单件 中转+派费',unm],['面单成本（含面单加价 0.1）',a.bb],['包月费',a.zcs],['面单政策',a.bfp],['中转及其他政策',a.pol-a.bfp],['公共成本',a.pub]];
   const mx=Math.max(...parts.map(p=>Math.abs((p[1]||0)/n)),.01);
   return `<div class="panel"><div class="panel-head"><h2>单票成本构成</h2><span class="hint">${esc(PF.sel||'当前筛选全部客户')}${PF.sel?' '+btn('看全部','data-pfsel=""'):''}</span></div>
   <table class="list pf-mix"><tbody>${parts.map(([l,v])=>{const p=(v||0)/n;return `<tr><td>${l}</td><td style="width:45%"><i class="pf-bar ${p<0?'neg':''}" style="width:${Math.abs(p)/mx*100}%"></i></td><td class="num">${f3(p)}</td></tr>`}).join('')}
@@ -166,16 +166,16 @@ function pfMatrix(){const m=PF.mx,title=`流向 × 重量段 · ${esc(PF.sel||(P
    <tr class="pf-sum"><td>全部流向</td>${Array.from({length:nb},(_,i)=>td(band.get(i))).join('')}${td(total)}<td class="num">${int(total.n)}</td></tr>
    ${provs.map(([p,a])=>`<tr><td>${esc(p||'（空）')}</td>${Array.from({length:nb},(_,i)=>td(cell.get(p+'|'+i))).join('')}${td(a)}<td class="num">${int(a.n)}</td></tr>`).join('')}</tbody></table></div></section>`}
 function pfExport(){const q=PF.q.trim(),list=PF.data.rows.filter(r=>(!PF.type||r.t===PF.type)&&(!q||[r.l1,r.l2,r.l3].some(x=>(x||'').includes(q)))),days=PF.data.days||1;
-  const r2=v=>Math.round((v||0)*100)/100,r4=v=>Math.round((v||0)*1e4)/1e4,unm=c=>c.base-((c.otr||0)+(c.odp||0)+(c.owf||0));
-  const cols=['票数','日均票','有出港账单票数','收入（不含增值）','出港中转费','出港派费','面单加价','无账单件中转+派费','面单成本','包月费','面单政策','中转及其他政策','公共成本','真实成本','毛利','纯利','单票收入','单票真实成本','单票政策','单票纯利','总部口径成本（同包月费模式）'];
-  const vals=c=>[c.n,r2(c.n/days),c.m,r2(c.inc),r2(c.otr),r2(c.odp),r2(c.owf),r2(unm(c)),r2(c.bb),r2(c.zcs),r2(c.bfp),r2(c.pol-c.bfp),r2(c.pub),r2(c.cost),r2(c.gross),r2(c.net),r4(c.inc1),r4(c.cost1),r4(c.pol1),r4(c.net1),r2(c.hq-c.zc+c.zcs)];
+  const r2=v=>Math.round((v||0)*100)/100,r4=v=>Math.round((v||0)*1e4)/1e4,unm=c=>c.base-((c.otr||0)+(c.odp||0));
+  const cols=['票数','日均票','有出港账单票数','收入（不含增值）','出港中转费','出港派费','无账单件中转+派费','面单成本（含面单加价）','包月费','面单政策','中转及其他政策','公共成本','真实成本','毛利','纯利','单票收入','单票真实成本','单票政策','单票纯利','总部口径成本（同包月费模式）'];
+  const vals=c=>[c.n,r2(c.n/days),c.m,r2(c.inc),r2(c.otr),r2(c.odp),r2(unm(c)),r2(c.bb),r2(c.zcs),r2(c.bfp),r2(c.pol-c.bfp),r2(c.pub),r2(c.cost),r2(c.gross),r2(c.net),r4(c.inc1),r4(c.cost1),r4(c.pol1),r4(c.net1),r2(c.hq-c.zc+c.zcs)];
   const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{t:r.t,l1:r.l1};pfAdd(a,r);L1.set(r.l1,a)}
   const cuts=pfCuts(PF.tiers),pc=pfCuts(PF.ptiers);
   const l1=[...L1.values()].map(a=>({a,c:pfCalc(a)})).sort((x,y)=>y.c.n-x.c.n);
   const all=pfCalc(list.reduce(pfAdd,{}));
   const sheets=[{name:'说明',headers:['项目','内容'],rows:[['日期（揽收）',`${PF.data.from||PF.from} 至 ${PF.data.to||PF.to}（${days} 天）`],['件范围',pfBizLabel()],['包月费分摊',{ticket:'按票数',flow:'按流向重量段',none:'不分摊'}[PF.zc]],
      ['结算对象类型',PF.type||'全部'],['搜索',q||'无'],['公共成本',pfPubItems().filter(i=>i.enabled).map(i=>`${i.name} ${i.amount}${i.mode==='ticket'?' 元/票':' 元/月'}${i.start||i.end?`（${i.start||'…'}~${i.end||'…'}）`:''}`).join('；')||'未设置'],
-     ['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计 + 面单加价）+ 面单成本 + 包月费 + 政策（总部实际值）+ 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计'],
+     ['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值）+ 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计'],
      ['票数',all.n],['真实成本',r2(all.cost)],['纯利',r2(all.net)],['导出时间',new Date().toLocaleString('zh-CN')]]},
    {name:'结算对象',headers:['结算对象类型','结算对象','规模档（日均票）','利润档（单票纯利）',...cols],rows:l1.map(({a,c})=>[a.t,a.l1,pfTier(c.n/days,cuts),pfPTier(c.net1,pc),...vals(c)])},
    {name:'面单账号明细',headers:['结算对象类型','结算对象','主客户','面单账号',...cols],rows:list.map(r=>{const c=pfCalc(r);return [r.t,r.l1,r.l2,r.l3,...vals(c)]}).sort((x,y)=>y[4]-x[4])}];

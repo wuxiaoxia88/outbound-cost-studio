@@ -291,7 +291,7 @@ def _cells_sql(src, where):
              CAST(CASE WHEN coalesce(settleWeight,0)<=0 THEN 0 WHEN settleWeight>30 THEN 30.1 ELSE ceil(settleWeight*10-1e-9)/10 END AS DOUBLE) hw,
              count(*) n, count(*) FILTER (WHERE m) m,
              sum(coalesce(billFeeIncome,0)+coalesce(centerFeeIncome,0))::DOUBLE price,
-             sum(CASE WHEN m THEN tr+dp+wf ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)+coalesce(deliveryFeeCost,0) END)::DOUBLE base,
+             sum(CASE WHEN m THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)+coalesce(deliveryFeeCost,0) END)::DOUBLE base,
              sum(buyBillFeeCost)::DOUBLE bb, sum(zcByFee)::DOUBLE zc, sum(zcByFeeFlow)::DOUBLE zf, sum(policyFee)::DOUBLE pol,
              sum(billFineFeePolicy)::DOUBLE bfp
       FROM j GROUP BY ALL"""

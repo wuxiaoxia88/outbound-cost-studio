@@ -47,7 +47,7 @@ class Cube(unittest.TestCase):
         rows = {r[3]: dict(zip(got['cols'], r)) for r in got['rows']}
         self.assertEqual(got['days'], 1)
         a, b, c = rows['账号1'], rows['账号2'], rows['Z9']
-        self.assertAlmostEqual(a['base'], 1.0+0.3+2.1+0.1)            # 主行 + 补收行
+        self.assertAlmostEqual(a['base'], 1.0+0.3+2.1)                # 主行 + 补收行；面单加价已含在面单成本，不再计入
         self.assertAlmostEqual(a['inc'], 4.5)                         # 不含增值收入
         self.assertAlmostEqual(a['hq'], 3.5)                          # 不含增值成本
         self.assertEqual((a['m'], c['m']), (1, 0))

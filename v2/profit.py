@@ -1,6 +1,7 @@
 """客户真实利润：总部盈亏明细（profit/detail 日文件）⨝ 出港账单 → 按日立方体（profit/cube 日文件），供利润页查询。
 
-真实成本 = 出港账单实扣（中转费合计 + 派费合计 + 面单加价）+ 面单成本 + 包月费 + 政策 + 公共成本；
+真实成本 = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（总部 1.05 = 0.95 + 面单加价 0.1）+ 包月费 + 政策 + 公共成本；
+出港账单的面单加价与总部面单成本里的 0.1 是同一笔（2026-12-04 用户确认），只计一次；owf 仅留作核对。
 无出港账单的件中转、派费用总部口径；增值费代收代付，收入和成本都不计。
 立方体只存原始合计，包月费模式与公共成本在查询或前端换算。立方体不写主库，避免备份与整理膨胀。
 """
@@ -15,7 +16,7 @@ import time
 
 SHIP_RECHECK_DAYS = 45      # 出港库版本变化时，只重算最近 45 天（出港复核与巡检窗口内）
 WEIGHT_CAP = 30             # 0.1kg 格子上限，超过归入 30.1
-CUBE_SCHEMA = 2             # 立方体结构版本：2 = 增加件类型 biz；结构变化时全部重算
+CUBE_SCHEMA = 3             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；变化时全部重算
 SCOPES = {'all': None, 'nodirect': "coalesce(biz,'') NOT IN ('集团直链件','散件直链件')", 'own': "biz='本网点的件'"}   # 件范围
 MEASURES = ('n', 'm', 'inc', 'base', 'otr', 'odp', 'owf', 'bb', 'zc', 'zf', 'pol', 'bfp', 'tfp', 'hq', 'wt')
 _lock = threading.Lock()
@@ -69,7 +70,7 @@ def build_day(c, wh, day, src):
              CAST(CASE WHEN w<=0 THEN 0 WHEN w>{WEIGHT_CAP} THEN {WEIGHT_CAP}+0.1 ELSE ceil(w*10)/10 END AS DECIMAL(6,1)) AS wcell,
              count(*) AS n, count(*) FILTER (WHERE matched) AS m,
              sum(totalIncome-coalesce(valueAddedFeeIncome,0)) AS inc,
-             sum(CASE WHEN matched THEN tr+dp+wf ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)+coalesce(deliveryFeeCost,0) END) AS base,
+             sum(CASE WHEN matched THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)+coalesce(deliveryFeeCost,0) END) AS base,
              sum(CASE WHEN matched THEN tr END) AS otr, sum(CASE WHEN matched THEN dp END) AS odp, sum(CASE WHEN matched THEN wf END) AS owf,
              sum(buyBillFeeCost) AS bb, sum(zcByFee) AS zc, sum(zcByFeeFlow) AS zf, sum(policyFee) AS pol,
              sum(billFineFeePolicy) AS bfp, sum(transitFeePolicy) AS tfp, sum(totalCost-coalesce(valueAddedFeeCost,0)) AS hq, sum(w) AS wt
