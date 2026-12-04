@@ -59,6 +59,19 @@ class Reconcile(unittest.TestCase):
         got=imports.reconcile(self.wh,{'id':gid,'batch':job['batchId'],'day':self.day(),'expected':1,'limit':1})
         self.assertEqual((got['stale'],got['retired']),(2,0));self.assertEqual(len(self.active()),3);self.assertEqual(self.wh.version(),v)
 
+    def test_over_limit_still_retires_zero_fee_waybills(self):
+        self.i+=1;f=self.root/f'{self.i}.xlsx'
+        rows=[row(c,2) for c in ('test-a','test-b')]+[row(c,0,parts=(0,0,0)) for c in ('test-z1','test-z2')]
+        f.write_bytes(workbook(H,rows))
+        g0=imports.create(self.wh,{'source':'automatic','conflictRule':'replace','name':'自动同步 2026-09-01…2026-09-01'})['id']
+        self.wh.import_file(f,name=f'2026-09-01__t{self.i}.xlsx',group_id=g0);imports.finish(self.wh,{'id':g0})
+        gid,job=self.load(['test-a'],fee=3,finish=False)
+        got=imports.reconcile(self.wh,{'id':gid,'batch':job['batchId'],'day':self.day(),'expected':1,'limit':1})
+        self.assertEqual((got['stale'],got['retired'],got['free'],got['waybills']),(3,2,2,['test-b']))   # 有费用的只报告
+        self.assertEqual(self.active(),['test-a','test-b'])
+        imports.finish(self.wh,{'id':gid});imports.undo(self.wh,{'id':gid,'expectedVersion':self.wh.version()})
+        self.assertEqual(self.active(),['test-a','test-b','test-z1','test-z2'])
+
     def test_rejects_count_mismatch_foreign_batch_and_closed_group(self):
         g1,j1=self.load(['test-a','test-b'])
         gid,job=self.load(['test-a'],fee=3,finish=False)

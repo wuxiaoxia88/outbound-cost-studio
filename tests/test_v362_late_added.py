@@ -3,7 +3,7 @@ import datetime as dt
 from decimal import Decimal
 import io
 import json
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -91,6 +91,23 @@ class LateAdded(unittest.TestCase):
         processed,out,changed,end=self._audit_run()
         self.assertEqual(processed,[end,changed])   # 常规日期优先
         self.assertIn('巡检重同步',out)
+
+    def test_failed_audit_day_does_not_skip_other_audit_days(self):
+        today=dt.datetime.now(sync.SHANGHAI).date();end=today-dt.timedelta(days=1)
+        d1,d2=end-dt.timedelta(days=4),end-dt.timedelta(days=3)
+        journal=sync.Journal(self.root/'sync');journal.start('old')
+        for d in (d1,d2):journal.save('old',d,{'status':'done','rows':10,'billTotalFee':'1'})
+        journal.finish('old','done','x');journal.close()
+        zto=Mock();zto.call.side_effect=lambda path,body,**k:{'data':{'billCount':12,'totalFee':1}}
+        processed=[];out=io.StringIO()
+        def fake(day,record,*a,**k):
+            processed.append(day)
+            if day==d1:raise sync.SyncError('上游 HTTP 500，结果可能已提交')
+            record.update(status='done',rows=12,new=0,replaced=0,duplicate=12,feeGap='0',addedColumns=[],missingColumns=[])
+        with patch.object(sync,'HTTP',side_effect=[zto,self._cost()]),patch.object(sync,'process_day',side_effect=fake):
+            with redirect_stdout(out),redirect_stderr(io.StringIO()):sync.run(self._args(audit_days=6,recheck_days=1))
+        self.assertEqual(processed,[end,d1,d2])
+        self.assertNotIn('上一日未完成',out.getvalue())
 
     def test_audit_days_deferred_when_time_budget_used(self):
         processed,out,changed,end=self._audit_run(audit_budget=0)

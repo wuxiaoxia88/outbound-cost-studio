@@ -437,7 +437,7 @@ def process_day(day, record, save, zto, cost, group, raw_root, resume=None, down
     # 文件已核对为本交件日全量：撤下平台已删除的运单（库里有、文件里没有），超过容差只提示不撤。
     stale=cost.call('/api/v2/batches/reconcile',{'id':group,'batch':result['batchId'],'day':str(day),'expected':record['rows'],
                                                 'limit':min(LATE_MAX,int(Decimal(record['rows'])*LATE_RATIO))})
-    record.update(staleRetired=stale['retired'],staleFound=stale['stale'],staleWaybills=stale['waybills'])
+    record.update(staleRetired=stale['retired'],staleFound=stale['stale'],staleFree=stale.get('free',0),staleWaybills=stale['waybills'])
     record.update(status='done',new=max(0,stats['new']-stats.get('replaced',0)),replaced=stats.get('replaced',0),duplicate=stats['duplicate'])
     save(record)
     return record
@@ -523,7 +523,9 @@ def run(args):
                     record.update(status='uncertain' if isinstance(ex,UncertainExport) else 'import_failed' if record.get('status') in ('importing','validated') else 'failed', error=str(ex) if isinstance(ex,SyncError) else '处理异常，请核对服务状态和原始文件')
                 record.update(day=str(day),elapsed=round(time.monotonic()-t,2)); journal.save(rid,day,record); records.append(record)
                 if record['status']!='done':
-                    # 上一天没有完整结束，不创建下一天的任务；不覆盖后续日期原有接续记录。
+                    # 巡检日期互相独立：某个巡检日失败只跳过它本身，继续后面的巡检日期（它们不是接续关系）。
+                    if day in audited and day not in regular: continue
+                    # 常规日期上一天没有完整结束，不创建下一天的任务；不覆盖后续日期原有接续记录。
                     for rest in days[index+1:]:
                         records.append({'day':str(rest),'status':'skipped','error':'上一日未完成，本日未创建导出'})
                     break
@@ -539,8 +541,10 @@ def run(args):
                 if r['status']=='done':
                     gap=Decimal(r['feeGap']); p=f"{r['day'][5:]}：{r['rows']:,} 票 ✓ 票数对账一致；新增 {r['new']:,}、替换 {r['replaced']:,}、重复 {r['duplicate']:,}"
                     if r.get('lateAdded'): p=p.replace('✓ 票数对账一致',f"✓ 票数对账：平台后补 {r['lateAdded']} 票，下次复核补齐")
-                    if r.get('staleRetired'): p+=f"；撤下平台已删除 {r['staleRetired']} 票"
-                    elif r.get('staleFound'): p+=f"；库里多 {r['staleFound']} 票超出自动撤下上限，请人工核对"
+                    left=(r.get('staleFound') or 0)-(r.get('staleRetired') or 0)
+                    if r.get('staleFree'): p+=f"；撤下平台已去掉的零费用件 {r['staleFree']:,} 票"
+                    elif r.get('staleRetired'): p+=f"；撤下平台已删除 {r['staleRetired']} 票"
+                    if left>0: p+=f"；库里多 {left:,} 票超出自动撤下上限，请人工核对"
                     if r.get('emptyFee'): p+=f"；费用为空 {r['emptyFee']:,} 票（按 0 计，列入计费要素缺失）"
                     if gap: p+=f'；账单金额差额 {gap} 元'
                     if r['addedColumns'] or r['missingColumns']: p+='；字段有变化'
