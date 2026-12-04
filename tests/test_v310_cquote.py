@@ -62,6 +62,9 @@ class Infer(unittest.TestCase):
         self.assertEqual(r['cuts'], [1, 1.5, 2, 2.5, 3.0]); self.assertAlmostEqual(r['coverage'], 1.0)
         zs = {tuple(z['provinces']): z for z in r['zones']}
         self.assertIn(('山东', '广东'), zs); self.assertIn(('江苏',), zs); self.assertIn(('新疆',), zs)
+        self.assertEqual([z['weak'] for z in r['zones']], [[], [], []])
+        pts.append(('海南', 0.5, 2.3, 3))                       # 样本极少的省份并入同价分区并标记低置信
+        self.assertIn('海南', [w for z in quotes.infer(pts)['zones'] for w in z['weak']])
         t = zs[('江苏',)]['ranges'][-1]
         self.assertEqual((t['base'], t['perKg'], t['carry']), (3.0, 1.0, 1.0))
 
@@ -96,6 +99,18 @@ class Check(unittest.TestCase):
         self.assertIsNotNone(c['periods'][0]['inferred'])
         self.assertEqual(c['samples'][0][0], 'test-c')
         with self.assertRaisesRegex(ValueError, '最多 3 个月'): quotes.check(self.wh, {'from': '2026-01-01', 'to': '2026-11-03'})
+
+    def test_costs_and_drafts(self):
+        rng = {'from': '2026-11-03', 'to': '2026-11-03'}
+        n = lambda r: sum(x[r['cols'].index('n')] for x in r['rows'])
+        self.assertEqual((n(quotes.costs(self.wh, {**rng, 'l1': '客户甲'})), n(quotes.costs(self.wh, {**rng, 'all': True}))), (3, 4))
+        hw = {x[1] for x in quotes.costs(self.wh, {**rng, 'l1': '客户甲'})['rows']}
+        self.assertEqual(hw, {0.8, 1.2, 3.2})                                            # 总部结算重量 0.1kg 格
+        with self.assertRaisesRegex(ValueError, '全网点'): quotes.costs(self.wh, rng)
+        with self.assertRaisesRegex(ValueError, '名称'): quotes.save_draft(self.wh, {'customer': '客户甲'})
+        d = quotes.save_draft(self.wh, {'title': '方案一', 'customer': '客户甲', 'edits': {'0|0-1': '2.5'}})['items']
+        self.assertEqual((len(d), d[0]['title'], quotes.drafts(self.wh)['items'][0]['edits']), (1, '方案一', {'0|0-1': '2.5'}))
+        self.assertEqual(quotes.save_draft(self.wh, {'delete': d[0]['id']})['items'], [])
 
 
 if __name__ == '__main__': unittest.main()

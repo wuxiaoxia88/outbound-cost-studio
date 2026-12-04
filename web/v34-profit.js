@@ -141,7 +141,7 @@ function pfCustomers(list,cust,days){const c=pfCuts(PF.tiers);
   const cols=[['name','客户'],['t','类型'],['day','日均票'],['tier','规模'],['inc1','单票收入'],['cost1','单票真实成本'],['pol1','单票政策'],['net1','单票纯利'],['net','纯利'],['gap1','较总部单票成本']];
   const sorter=(a,b)=>{const k=PF.sort==='name'?'key':PF.sort==='tier'?'day':PF.sort;const x=a[k],y=b[k];return (typeof x==='string'?String(x).localeCompare(y,'zh'):(x||0)-(y||0))*(PF.desc?-1:1)};
   const sub=(rows,key)=>{const m=new Map();for(const r of rows){const k=r[key]||'';const a=m.get(k)||{key:k};pfAdd(a,r);m.set(k,a)}return [...m.values()].map(a=>({...pfCalc(a),key:a.key,day:a.n/days}))};
-  const line=(x,lv,id,kids)=>`<tr class="pf-l${lv} ${lv===1&&PF.sel===x.key?'pf-on':''}"><td>${kids?`<button class="pf-tog" data-pfopen="${esc(id)}" aria-expanded="${PF.open.has(id)}" aria-label="展开">${PF.open.has(id)?'▾':'▸'}</button>`:'<span class="pf-tog"></span>'}${lv===1?`<button class="linkish" data-pfsel="${esc(x.key)}">${esc(x.key||'（空）')}</button>`:esc(x.key||'（空）')}</td><td>${lv===1?esc(x.t||''):''}</td><td class="num">${int(x.day)}</td><td>${lv===1?`<span class="badge">${esc(pfTier(x.day,c))}</span>`:''}</td><td class="num">${f3(x.inc1)}</td><td class="num">${f3(x.cost1)}</td><td class="num">${f3(x.pol1)}</td><td class="num ${pfCls(x.net1)}">${f3(x.net1)}</td><td class="num ${pfCls(x.net)}">${int(x.net)}</td><td class="num ${x.gap1>0.005?'up':x.gap1<-0.005?'down':''}">${signed(x.gap1)}</td></tr>`;
+  const line=(x,lv,id,kids)=>`<tr class="pf-l${lv} ${lv===1&&PF.sel===x.key?'pf-on':''}"><td>${kids?`<button class="pf-tog" data-pfopen="${esc(id)}" aria-expanded="${PF.open.has(id)}" aria-label="展开">${PF.open.has(id)?'▾':'▸'}</button>`:'<span class="pf-tog"></span>'}${lv===1?`<button class="linkish" data-pfsel="${esc(x.key)}">${esc(x.key||'（空）')}</button>${x.key?` <button class="linkish hint" data-pfquote="${esc(x.key)}" title="看该客户的报价核对与测算">报价 ›</button>`:''}`:esc(x.key||'（空）')}</td><td>${lv===1?esc(x.t||''):''}</td><td class="num">${int(x.day)}</td><td>${lv===1?`<span class="badge">${esc(pfTier(x.day,c))}</span>`:''}</td><td class="num">${f3(x.inc1)}</td><td class="num">${f3(x.cost1)}</td><td class="num">${f3(x.pol1)}</td><td class="num ${pfCls(x.net1)}">${f3(x.net1)}</td><td class="num ${pfCls(x.net)}">${int(x.net)}</td><td class="num ${x.gap1>0.005?'up':x.gap1<-0.005?'down':''}">${signed(x.gap1)}</td></tr>`;
   let body='';
   for(const x of cust.slice().sort(sorter)){const rows=list.filter(r=>r.l1===x.key),id='1|'+x.key;body+=line(x,1,id,true);
     if(PF.open.has(id))for(const y of sub(rows,'l2').sort(sorter)){const id2=id+'|'+y.key;body+=line(y,2,id2,true);
@@ -192,6 +192,7 @@ document.addEventListener('click',async e=>{if(st.page!=='profit')return;const t
   if(d.pfbiz){PF.biz=d.pfbiz;pfRemember();pfLoad();return}
   if(d.pfmetric){PF.metric=d.pfmetric;pfRemember();pfRefresh();return}
   if(d.pfopen){PF.open.has(d.pfopen)?PF.open.delete(d.pfopen):PF.open.add(d.pfopen);pfRefresh();return}
+  if(d.pfquote){cqFromProfit(d.pfquote);return}
   if(d.pfsel!==undefined){PF.sel=d.pfsel&&PF.sel!==d.pfsel?d.pfsel:null;pfRefresh();pfLoadMatrix();return}
   if(d.pfsort){PF.desc=PF.sort===d.pfsort?!PF.desc:true;PF.sort=d.pfsort;pfRefresh();return}
   if(t.hasAttribute('data-pfclear')){PF.q='';PF.sel=null;render();pfLoadMatrix();$('#pfQ')?.focus();return}

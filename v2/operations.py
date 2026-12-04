@@ -36,6 +36,9 @@ def _health(wh):
             'records': {'total': total, 'active': active, 'pending': pending}, 'storage':storage}
 
 
+EXTRA_FILES = (('profit/params.json', 'profit-params.json'), ('quotes/drafts.json', 'quote-drafts.json'))
+
+
 def backup(wh, today=None):
     """同一天原子替换；成功后保留最新 3 个日期的数据库备份。"""
     date = (today or dt.date.today()).strftime('%Y%m%d')
@@ -58,11 +61,13 @@ def backup(wh, today=None):
                 os.replace(name, target)
             finally:
                 Path(name).unlink(missing_ok=True)
-            params = wh.home.parent/'profit'/'params.json'       # 利润页公共成本参数不在主库，随备份另存
-            if params.exists(): shutil.copy2(params, folder/(date+'.profit-params.json'))
+            for src, name in EXTRA_FILES:                           # 不在主库的设置文件随备份另存
+                f = wh.home.parent/src
+                if f.exists(): shutil.copy2(f, folder/(date+'.'+name))
             existing = sorted(p for p in folder.iterdir() if re.fullmatch(r'\d{8}\.duckdb', p.name))
             for p in existing[:-3]:
-                p.unlink(); p.with_name(p.stem+'.profit-params.json').unlink(missing_ok=True)
+                p.unlink()
+                for _, name in EXTRA_FILES: p.with_name(p.stem+'.'+name).unlink(missing_ok=True)
             return {'ok': True, 'file': target.name, 'bytes': target.stat().st_size,
                     'sha256': digest.hexdigest(), 'dataVersion': version, 'retained': [p.name for p in existing[-3:]]}
         finally:

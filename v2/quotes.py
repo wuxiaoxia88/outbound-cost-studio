@@ -6,6 +6,9 @@
 import datetime as dt
 import json
 import math
+import os
+import threading
+import uuid
 
 from . import profit
 
@@ -255,8 +258,12 @@ def infer(points, max_band=3.0, min_support=0.5):
         ranges = [{'lo': cuts[j-1] if j else 0.0, 'hi': hi, 'base': pr, 'perKg': 0.0, 'origin': 0.0, 'carry': None}
                   for j, (hi, pr) in enumerate(zip(cuts, g['prices'][:-1])) if pr is not None]
         if tl: ranges.append({'lo': max_band, 'hi': 999.0, **tl})
+        # 低置信：票太少，或分区有续重而本省超重件不够、续重单价是借同区其他省份的
+        own = {p: per_kg(mode[p]) for p in g['provs']}
+        fitted = any(v is not None for v in own.values())
+        weak = sorted(p for p in g['provs'] if vol[p] < 30 or (tl and fitted and own[p] is None))
         zones.append({'name': f'反推{i+1}区', 'provinces': sorted(g['provs']), 'ranges': ranges, 'complex': False,
-                      'tickets': sum(vol[p] for p in g['provs'])})
+                      'tickets': sum(vol[p] for p in g['provs']), 'weak': weak, 'tailPooled': bool(tl) and not fitted})
     total = sum(n for *_, n in points); hit = 0
     zone_of = {p: z for z in zones for p in z['provinces']}
     for p, w, pr, n in points:
@@ -296,15 +303,44 @@ def costs(wh, req):
     where, args = _scope(req), [a, b]
     if req.get('l1'): where.append('accountUserName=?'); args.append(req['l1'])
     elif req.get('t'): where.append('accountUserTypeStr=?'); args.append(req['t'])
-    else: raise ValueError('请指定结算对象或类型')
+    elif not req.get('all'): raise ValueError('请指定结算对象、类型或全网点')
     with wh.activity():
         c = wh.cursor()
         try:
             cur = c.execute(_cells_sql(_detail(wh, a, b), ' AND '.join(where)), args)
             cols = [d[0] for d in cur.description]; rows = cur.fetchall()
-            rates = profit.pub_rates(c, profit._cube(wh), profit.params(wh)['items'], a, b)
+            try: rates = profit.pub_rates(c, profit._cube(wh), profit.params(wh)['items'], a, b)
+            except ValueError: rates = {}                       # 立方体尚未生成：公共成本按 0
         finally: c.close()
     n = sum(r[cols.index('n')] for r in rows)
     w = sum(x['n'] for x in rates.values())                     # 跨月时按各月网点票数加权
     pub1 = sum(x['rate']*x['n'] for x in rates.values())/w if w else 0.0
     return {'cols': cols, 'rows': [list(r) for r in rows], 'pub': pub1, 'tickets': n}
+
+
+# ---------- 报价草稿：测算改价后保存的版本（quotes/drafts.json，全站共用） ----------
+_drafts_lock = threading.Lock()
+DRAFT_KEYS = ('title', 'customer', 'target', 'newName', 'newDaily', 'mix', 'period', 'from', 'to', 'biz', 'params', 'edits', 'table', 'summary')
+
+
+def drafts(wh):
+    try: d = json.loads((home(wh)/'drafts.json').read_text())
+    except (OSError, ValueError): d = {}
+    return {'items': d.get('items') or []}
+
+
+def save_draft(wh, req):
+    """新增或删除一个报价草稿。草稿只保存页面状态与最终价格表，不影响系统报价。"""
+    with _drafts_lock:
+        items = drafts(wh)['items']
+        if req.get('delete'):
+            items = [x for x in items if x['id'] != req['delete']]
+        else:
+            d = {k: req.get(k) for k in DRAFT_KEYS}
+            if not str(d.get('title') or '').strip() or not d.get('customer'): raise ValueError('草稿须有名称和客户')
+            if len(json.dumps(d, ensure_ascii=False)) > 300_000: raise ValueError('草稿内容过大')
+            d.update(id=uuid.uuid4().hex, title=str(d['title']).strip()[:60], saved=dt.datetime.now().isoformat(timespec='seconds'))
+            items = ([d] + items)[:500]
+        p = home(wh)/'drafts.json'; p.parent.mkdir(parents=True, exist_ok=True); tmp = p.with_name(p.name+'.tmp')
+        tmp.write_text(json.dumps({'items': items}, ensure_ascii=False)); os.replace(tmp, p)
+    return {'items': items}

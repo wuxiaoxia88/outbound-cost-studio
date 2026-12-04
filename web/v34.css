@@ -578,3 +578,4 @@ tr.qzone th{text-align:left;padding:12px 6px 4px;font-weight:600;border-bottom:1
 table.list tr.sel td{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .cq-prov{text-align:left!important}.cq-prov div{white-space:normal;width:260px;line-height:1.4}
 .cq-ctl{flex-wrap:wrap;align-items:flex-end}
+.cq-weak{color:var(--muted,#999);text-decoration:underline dotted}

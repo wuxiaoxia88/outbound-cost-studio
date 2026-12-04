@@ -33,7 +33,7 @@ def _handle(h, method, data_dir):
     route = u.path[len('/api/v2/'):]
     try:
         h.safe()
-        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export','profit/status','profit/params','cquote/status'}, 'POST': {'profit/customers','profit/matrix','profit/refresh','profit/params','profit/export','cquote/check','cquote/customer','cquote/costs','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
+        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export','profit/status','profit/params','cquote/status','cquote/drafts'}, 'POST': {'profit/customers','profit/matrix','profit/refresh','profit/params','profit/export','cquote/check','cquote/customer','cquote/costs','cquote/drafts','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
         if route not in allowed.get(method,set()):
             return h.reply({'error': '未找到'},404) or True
         wh = warehouse(data_dir)
@@ -54,6 +54,8 @@ def _handle(h, method, data_dir):
                 return h.reply(profit.status(wh)) or True
             if route == 'profit/params':
                 return h.reply(profit.params(wh)) or True
+            if route == 'cquote/drafts':
+                return h.reply(cquotes.drafts(wh)) or True
             if route == 'cquote/status':
                 cat = cquotes.catalog(wh)
                 return h.reply({'generated': cat.get('generated'), 'quotes': len(cat.get('quotes') or []),
@@ -95,6 +97,7 @@ def _handle(h, method, data_dir):
         if route=='cquote/check':return h.reply(cquotes.check(wh,req)) or True
         if route=='cquote/customer':return h.reply(cquotes.customer(wh,req)) or True
         if route=='cquote/costs':return h.reply(cquotes.costs(wh,req)) or True
+        if route=='cquote/drafts':return h.reply(cquotes.save_draft(wh,req)) or True
         if route=='profit/export':
             from server import multi_workbook
             return h.reply(multi_workbook(profit.export_book(req)),typ='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',filename='profit.xlsx') or True
