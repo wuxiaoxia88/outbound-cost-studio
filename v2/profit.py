@@ -4,8 +4,10 @@
 无出港账单的件中转、派费用总部口径；增值费代收代付，收入和成本都不计。
 立方体只存原始合计，包月费模式与公共成本在查询或前端换算。立方体不写主库，避免备份与整理膨胀。
 """
+import calendar
 import datetime as dt
 import json
+import math
 import os
 from pathlib import Path
 import threading
@@ -15,6 +17,7 @@ SHIP_RECHECK_DAYS = 45      # 出港库版本变化时，只重算最近 45 天�
 WEIGHT_CAP = 30             # 0.1kg 格子上限，超过归入 30.1
 MEASURES = ('n', 'm', 'inc', 'base', 'otr', 'odp', 'owf', 'bb', 'zc', 'zf', 'pol', 'bfp', 'tfp', 'hq', 'wt')
 _lock = threading.Lock()
+_params_lock = threading.Lock()
 _job = {'state': 'idle'}
 
 
@@ -113,6 +116,80 @@ def _safe(fn, *a):
     except Exception: pass                                 # 错误已记录在 _job
 
 
+# ---------- 公共成本参数（全站共用，存 profit/params.json，不改主库版本，避免触发重算） ----------
+def _params_path(wh): return home(wh)/'params.json'
+
+
+def params(wh):
+    try: p = json.loads(_params_path(wh).read_text())
+    except (OSError, ValueError): p = {}
+    return {'items': p.get('items') or [], 'version': int(p.get('version') or 0), 'updated': p.get('updated')}
+
+
+def _month(v, label):
+    if v in (None, ''): return None
+    try: dt.date.fromisoformat(str(v)+'-01')
+    except ValueError: raise ValueError(f'{label}须为年月，如 2026-10')
+    return str(v)
+
+
+def validate_items(items):
+    out, ids = [], set()
+    if not isinstance(items, list) or len(items) > 50: raise ValueError('公共成本项目无效（最多 50 项）')
+    for x in items:
+        i = {'id': str(x.get('id') or '').strip(), 'name': str(x.get('name') or '').strip()[:40], 'mode': x.get('mode'),
+             'enabled': x.get('enabled', True) is not False, 'start': _month(x.get('start'), '开始月份'), 'end': _month(x.get('end'), '结束月份'),
+             'note': str(x.get('note') or '').strip()[:100]}
+        try: i['amount'] = float(x.get('amount'))
+        except (TypeError, ValueError): raise ValueError(f'「{i["name"] or "未命名"}」金额须为数字')
+        if not i['id'] or i['id'] in ids: raise ValueError('公共成本项目标识为空或重复')
+        if not i['name']: raise ValueError('公共成本项目须有名称')
+        if i['mode'] not in ('ticket', 'month'): raise ValueError('计算方式只能是元/票或每月固定额')
+        if not math.isfinite(i['amount']) or i['amount'] < 0: raise ValueError(f'「{i["name"]}」金额须为非负数')
+        if i['start'] and i['end'] and i['end'] < i['start']: raise ValueError(f'「{i["name"]}」结束月份早于开始月份')
+        ids.add(i['id']); out.append(i)
+    return out
+
+
+def save_params(wh, req):
+    items = validate_items(req.get('items'))
+    with _params_lock:
+        cur = params(wh)
+        if req.get('expectedVersion') is not None and int(req['expectedVersion']) != cur['version']:
+            raise ValueError('公共成本已被其他人修改，请刷新后再保存')
+        out = {'items': items, 'version': cur['version']+1, 'updated': dt.datetime.now().isoformat(timespec='seconds')}
+        p = _params_path(wh); p.parent.mkdir(parents=True, exist_ok=True); tmp = p.with_name(p.name+'.tmp')
+        tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1)); os.replace(tmp, p)
+        with open(p.with_name('params_log.jsonl'), 'a') as f: f.write(json.dumps(out, ensure_ascii=False)+'\n')
+    return out
+
+
+def _active(i, ym): return i['enabled'] and (not i['start'] or i['start'] <= ym) and (not i['end'] or ym <= i['end'])
+
+
+def pub_rates(c, cube, items, a, b):
+    """所选范围涉及月份的每票公共成本。每月固定额按该月已有天数折算后摊到网点该月全部票数。"""
+    months = sorted({f'{d.year:04d}-{d.month:02d}' for d in (a+dt.timedelta(days=k) for k in range((b-a).days+1))})
+    if not items or not months: return {}
+    got = {r[0]: (r[1], r[2]) for r in c.execute(
+        f"SELECT strftime(day,'%Y-%m') ym, sum(n)::DOUBLE, count(DISTINCT day) FROM {cube} WHERE strftime(day,'%Y-%m') IN ({','.join('?'*len(months))}) GROUP BY 1",
+        months).fetchall()}
+    out = {}
+    for ym in months:
+        n, days = got.get(ym, (0, 0)); y, m = map(int, ym.split('-'))
+        ticket = sum(i['amount'] for i in items if i['mode'] == 'ticket' and _active(i, ym))
+        fixed = sum(i['amount'] for i in items if i['mode'] == 'month' and _active(i, ym))
+        out[ym] = {'ticket': ticket, 'fixed': fixed, 'n': n, 'days': days,
+                   'rate': ticket + (fixed*days/calendar.monthrange(y, m)[1]/n if n else 0)}
+    return out
+
+
+def _pub_join(rates):
+    """把每月费率做成可连接的 VALUES 表；无参数时费率为 0。"""
+    if not rates: return "(SELECT NULL::VARCHAR ym, 0::DOUBLE rate) r ON false", []
+    return "(VALUES " + ','.join(['(?::VARCHAR,?::DOUBLE)']*len(rates)) + ") r(ym, rate) ON r.ym=strftime(day,'%Y-%m')", [v for ym, x in rates.items() for v in (ym, x['rate'])]
+
+
 def _cube(wh):
     files = sorted((home(wh)/'cube').glob('*.parquet'))
     if not files: raise ValueError('尚无盈亏数据，请先同步盈亏明细')
@@ -125,7 +202,7 @@ def _range(req):
     return a, b
 
 
-def _sums(): return ', '.join(f'sum({k})::DOUBLE AS {k}' for k in MEASURES)
+def _sums(): return ', '.join(f'sum({k})::DOUBLE AS {k}' for k in MEASURES) + ', sum(n*coalesce(r.rate,0))::DOUBLE AS pub'
 
 
 def status(wh):
@@ -146,12 +223,13 @@ def customers(wh, req):
     with wh.activity():
         c = wh.cursor()
         try:
-            cur = c.execute(f"SELECT t, l1, l2, l3, {_sums()} FROM {_cube(wh)} WHERE day BETWEEN ? AND ? GROUP BY ALL", [a, b])
+            cube = _cube(wh); rates = pub_rates(c, cube, params(wh)['items'], a, b); join, jargs = _pub_join(rates)
+            cur = c.execute(f"SELECT t, l1, l2, l3, {_sums()} FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? GROUP BY ALL", jargs+[a, b])
             cols = [d[0] for d in cur.description]
             rows = cur.fetchall()
             days = c.execute(f"SELECT count(DISTINCT day), min(day), max(day) FROM {_cube(wh)} WHERE day BETWEEN ? AND ?", [a, b]).fetchone()
         finally: c.close()
-    return {'cols': cols, 'rows': [list(r) for r in rows], 'days': days[0], 'from': str(days[1]) if days[1] else None, 'to': str(days[2]) if days[2] else None}
+    return {'cols': cols, 'rows': [list(r) for r in rows], 'pubRates': rates, 'days': days[0], 'from': str(days[1]) if days[1] else None, 'to': str(days[2]) if days[2] else None}
 
 
 def matrix(wh, req):
@@ -166,7 +244,8 @@ def matrix(wh, req):
     with wh.activity():
         c = wh.cursor()
         try:
-            cur = c.execute(f"SELECT prov, {band} AS band, {_sums()} FROM {_cube(wh)} WHERE {' AND '.join(where)} GROUP BY ALL", args)
+            cube = _cube(wh); join, jargs = _pub_join(pub_rates(c, cube, params(wh)['items'], a, b))
+            cur = c.execute(f"SELECT prov, {band} AS band, {_sums()} FROM {cube} LEFT JOIN {join} WHERE {' AND '.join(where)} GROUP BY ALL", jargs+args)
             cols = [d[0] for d in cur.description]; rows = cur.fetchall()
         finally: c.close()
     labels = [f'{(edges[i-1] if i else 0):g}-{e:g}' for i, e in enumerate(edges)] + [f'{edges[-1]:g}以上']

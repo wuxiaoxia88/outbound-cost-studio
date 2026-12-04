@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from .version import VERSION
@@ -57,9 +58,11 @@ def backup(wh, today=None):
                 os.replace(name, target)
             finally:
                 Path(name).unlink(missing_ok=True)
+            params = wh.home.parent/'profit'/'params.json'       # 利润页公共成本参数不在主库，随备份另存
+            if params.exists(): shutil.copy2(params, folder/(date+'.profit-params.json'))
             existing = sorted(p for p in folder.iterdir() if re.fullmatch(r'\d{8}\.duckdb', p.name))
             for p in existing[:-3]:
-                p.unlink()
+                p.unlink(); p.with_name(p.stem+'.profit-params.json').unlink(missing_ok=True)
             return {'ok': True, 'file': target.name, 'bytes': target.stat().st_size,
                     'sha256': digest.hexdigest(), 'dataVersion': version, 'retained': [p.name for p in existing[-3:]]}
         finally:

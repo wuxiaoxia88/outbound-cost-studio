@@ -72,6 +72,11 @@ class Operations(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.root/'backups').iterdir()),['20260102.duckdb','20260103.duckdb','20260104.duckdb'])
         self.assertEqual(self.wh.version(),v)
         with duckdb.connect(str(self.root/'backups/20260104.duckdb'),read_only=True) as c:self.assertEqual(c.execute('SELECT count(*) FROM ship').fetchone()[0],1)
+        from v2 import profit
+        profit.save_params(self.wh,{'items':[{'id':'op','name':'操作成本','mode':'ticket','amount':0.3}]})   # 公共成本参数随备份另存，按同样规则保留
+        for d in (5,6,7,8):operations.backup(self.wh,dt.date(2026,1,d))
+        names=sorted(p.name for p in (self.root/'backups').iterdir())
+        self.assertEqual(names,['20260106.duckdb','20260106.profit-params.json','20260107.duckdb','20260107.profit-params.json','20260108.duckdb','20260108.profit-params.json'])
     def test_saved_quote_keeps_original_handover_definition(self):
         from v2 import quotation
         self.load([row('q'+str(i),2) for i in range(30)])

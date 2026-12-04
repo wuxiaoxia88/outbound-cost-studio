@@ -571,3 +571,4 @@ tr.qzone th{text-align:left;padding:12px 6px 4px;font-weight:600;border-bottom:1
 .pf-sug{position:absolute;top:calc(100% + 4px);left:0;z-index:50;min-width:100%;width:max-content;max-width:min(420px,90vw);max-height:340px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px #0002}
 .pf-opt{display:flex;flex-direction:column;padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--line2)}
 .pf-opt:hover,.pf-opt.on{background:var(--accent-soft)}.pf-opt .hint{font-size:12px}
+.pf-pub table td{vertical-align:middle}.pf-pub .pf-pub-act{display:flex;gap:8px;margin-top:10px}

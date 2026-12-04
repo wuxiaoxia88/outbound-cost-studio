@@ -2,13 +2,14 @@
 // 利润页：总部盈亏明细 ⨝ 出港账单的客户真实成本与利润。服务端给原始合计，包月费模式、公共成本、分级在本地换算。
 const PF={status:null,from:null,to:null,preset:null,data:null,mx:null,sel:null,metric:'net',open:new Set(),sort:'net',desc:true,q:'',type:'',
   loading:false,mxLoading:false,error:null,seq:0,mxSeq:0,
-  zc:'ticket',pub:0,tiers:'500,1000,3000,5000,10000',ptiers:'0,0.1,0.3',edges:'0.5,1,2,3,5,10'};
-const PF_KEYS=['n','m','inc','base','otr','odp','owf','bb','zc','zf','pol','bfp','tfp','hq','wt'];
-try{const p=JSON.parse(localStorage.getItem('cost-studio-profit')||'{}');for(const k of ['zc','pub','tiers','ptiers','edges','metric'])if(p[k]!=null)PF[k]=p[k]}catch{}
-function pfRemember(){try{localStorage.setItem('cost-studio-profit',JSON.stringify({zc:PF.zc,pub:PF.pub,tiers:PF.tiers,ptiers:PF.ptiers,edges:PF.edges,metric:PF.metric}))}catch{}}
+  zc:'ticket',params:null,pubOpen:false,pubDraft:null,pubSaving:false,oldPub:0,tiers:'500,1000,3000,5000,10000',ptiers:'0,0.1,0.3',edges:'0.5,1,2,3,5,10'};
+const PF_KEYS=['n','m','inc','base','otr','odp','owf','bb','zc','zf','pol','bfp','tfp','hq','wt','pub'];
+// 公共成本存服务端（全站共用）；本机只记显示偏好。旧版本机的“公共成本 元/票”留作迁移提示。
+try{const p=JSON.parse(localStorage.getItem('cost-studio-profit')||'{}');for(const k of ['zc','tiers','ptiers','edges','metric'])if(p[k]!=null)PF[k]=p[k];PF.oldPub=+p.pub||0}catch{}
+function pfRemember(){try{localStorage.setItem('cost-studio-profit',JSON.stringify({zc:PF.zc,tiers:PF.tiers,ptiers:PF.ptiers,edges:PF.edges,metric:PF.metric}))}catch{}}
 const pfAdd=(a,r)=>{for(const k of PF_KEYS)a[k]=(a[k]||0)+(+r[k]||0);return a};
 const pfZc=a=>PF.zc==='ticket'?a.zc:PF.zc==='flow'?a.zf:0;
-function pfCalc(a){const z=pfZc(a),sys=a.base+a.bb+z+a.pol,pub=PF.pub*a.n,n=a.n||1;
+function pfCalc(a){const z=pfZc(a),sys=a.base+a.bb+z+a.pol,pub=a.pub||0,n=a.n||1;
   return {...a,zcs:z,sys,pub,cost:sys+pub,gross:a.inc-sys,net:a.inc-sys-pub,hqGross:a.inc-(a.hq-a.zc+z),
     inc1:a.inc/n,cost1:(sys+pub)/n,pol1:a.pol/n,net1:(a.inc-sys-pub)/n,gap1:(sys-(a.hq-a.zc+z))/n}}
 const pfCuts=s=>String(s).split(/[,，\s]+/).map(Number).filter(x=>Number.isFinite(x)).sort((a,b)=>a-b);
@@ -29,7 +30,8 @@ function pfDefaultPreset(){const to=pfDay(PF.status.to),next=new Date(to);next.s
 function pfPolicyPending(){if(!PF.to)return false;const t=pfDay(PF.to),due=new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()+1,11));return new Date()<due}
 
 async function pfLoad(){const g=++PF.seq;PF.loading=true;PF.error=null;render();
-  try{if(!PF.status){PF.status=await api('profit/status');if(!PF.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');pfDefaultPreset()}
+  try{if(!PF.params)PF.params=await api('profit/params');
+    if(!PF.status){PF.status=await api('profit/status');if(!PF.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');pfDefaultPreset()}
     const d=await api('profit/customers',{from:PF.from,to:PF.to});if(g!==PF.seq)return;
     PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix()}
   catch(e){if(g!==PF.seq)return;PF.loading=false;PF.error=e.message;render()}}
@@ -44,7 +46,7 @@ function renderProfit(){
   const head=pfScope();
   if(PF.error){$('#app').innerHTML=head+`<section class="panel" role="alert"><h2>利润数据未读取</h2><p>${esc(PF.error)}</p>${btn('重新读取','data-pfreload')}</section>`;return}
   if(!PF.data){$('#app').innerHTML=head+'<section class="panel"><p class="hint" role="status">正在读取盈亏数据…</p></section>';return}
-  $('#app').innerHTML=head+`<div id="pfBody" class="pf-body">${pfBodyHtml()}</div>`;
+  $('#app').innerHTML=head+(PF.pubOpen?pfPubEditor():'')+`<div id="pfBody" class="pf-body">${pfBodyHtml()}</div>`;
 }
 const pfMatch=(r,q)=>!q||[r.l1,r.l2,r.l3].some(x=>(x||'').toLowerCase().includes(q));
 function pfBodyHtml(){
@@ -72,12 +74,43 @@ function pfSuggest(text){const q=text.trim().toLowerCase(),box=document.getEleme
 function pfPick(i){const x=PF.sug?.[i];if(!x)return;
   PF.q=x.name;PF.sel=x.l1;PF.open.add('1|'+x.l1);if(x.lv===3)PF.open.add('1|'+x.l1+'|'+(x.l2||''));
   render();pfLoadMatrix()}
+// ---------- 公共成本参数编辑 ----------
+const pfPubItems=()=>PF.params?.items||[];
+function pfPubLabel(){if(!pfPubItems().some(i=>i.enabled))return PF.params?'未设置 · 添加':'读取中';
+  if(!PF.data)return '编辑';const a=PF.data.rows.reduce(pfAdd,{});return `单票 ${f3(a.n?a.pub/a.n:0)} 元 · 编辑`}
+const pfNewItem=(name='',mode='ticket',amount=0)=>({id:'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name,mode,amount,enabled:true,start:null,end:null,note:''});
+function pfPubEditor(){const d=PF.pubDraft,r=PF.data?.pubRates||{},p=PF.params||{};
+  const row=(x,i)=>`<tr data-pfi="${i}"><td><input type="checkbox" class="pfp" data-k="enabled" ${x.enabled?'checked':''} aria-label="启用"></td>
+   <td><input class="pf-in pfp" data-k="name" value="${esc(x.name)}" placeholder="如 操作成本、房租、人工" style="width:150px"></td>
+   <td><select class="btn pfp" data-k="mode">${opt('ticket',x.mode==='ticket','元/票')}${opt('month',x.mode==='month','每月固定额（元）')}</select></td>
+   <td><input class="pf-in pf-num pfp" data-k="amount" type="number" step="0.01" min="0" value="${x.amount}" style="width:110px"></td>
+   <td><input class="pf-in pfp" data-k="start" type="month" value="${x.start||''}"></td><td><input class="pf-in pfp" data-k="end" type="month" value="${x.end||''}"></td>
+   <td><input class="pf-in pfp" data-k="note" value="${esc(x.note||'')}" style="width:140px"></td><td>${btn('删除','data-pfpdel="'+i+'"')}</td></tr>`;
+  const rates=Object.entries(r).map(([ym,x])=>`${ym}：元/票项 ${f3(x.ticket)}${x.fixed?` + 固定额 ${int(x.fixed)} 元 × ${x.days} 天/当月天数 ÷ ${int(x.n)} 票`:''} = <b>${f3(x.rate)}</b> 元/票`).join('<br>');
+  return `<section class="panel pf-pub" aria-label="公共成本设置"><div class="panel-head"><h2>公共成本</h2><span class="hint">保存后所有人看到同一组参数${p.updated?` · 最近修改 ${esc(p.updated.replace('T',' ').slice(0,16))}`:''}</span></div>
+   ${PF.oldPub&&!pfPubItems().length?`<p class="hint">本机旧版设置过公共成本 ${PF.oldPub} 元/票，已预填为第一项，保存后生效。</p>`:''}
+   <div class="tw"><table class="list"><thead><tr><th>启用</th><th>项目</th><th>计算方式</th><th>金额</th><th>开始月份</th><th>结束月份</th><th>备注</th><th></th></tr></thead><tbody>${d.map(row).join('')||'<tr><td colspan="8" class="hint">还没有项目</td></tr>'}</tbody></table></div>
+   <p class="hint">元/票：每票直接加。每月固定额：按该月已有数据的天数折算后，平摊到网点该月全部票数（含所有结算对象）。开始、结束月份留空表示一直有效。</p>
+   ${rates?`<p class="hint">当前日期范围：<br>${rates}</p>`:''}
+   <div class="pf-pub-act">${btn('添加项目','data-pfpadd')}<button class="btn primary" data-pfpsave ${PF.pubSaving?'disabled':''}>${PF.pubSaving?'正在保存…':'保存'}</button>${btn('取消','data-pfpub')}</div></section>`}
+function pfPubToggle(){PF.pubOpen=!PF.pubOpen;
+  if(PF.pubOpen){PF.pubDraft=structuredClone(pfPubItems());if(!PF.pubDraft.length&&PF.oldPub)PF.pubDraft.push(pfNewItem('公共成本','ticket',PF.oldPub))}
+  render()}
+async function pfPubSave(){const items=PF.pubDraft.map(x=>({...x,name:x.name.trim(),amount:+x.amount,start:x.start||null,end:x.end||null}));
+  const bad=items.find(x=>!x.name||!(x.amount>=0)||(x.start&&x.end&&x.end<x.start));
+  if(bad){toast(!bad.name?'每个项目都要填名称':!(bad.amount>=0)?`「${bad.name}」金额须为非负数`:`「${bad.name}」结束月份早于开始月份`);return}
+  PF.pubSaving=true;render();
+  try{PF.params=await api('profit/params',{items,expectedVersion:PF.params?.version??0});PF.pubOpen=false;PF.pubSaving=false;
+    if(PF.oldPub){PF.oldPub=0;pfRemember()}toast('公共成本已保存，全站生效');pfLoad()}
+  catch(e){PF.pubSaving=false;render();toast(e.message)}}
+document.addEventListener('change',e=>{if(st.page!=='profit'||!e.target.classList.contains('pfp'))return;const t=e.target,i=+t.closest('[data-pfi]').dataset.pfi,x=PF.pubDraft[i];
+  x[t.dataset.k]=t.type==='checkbox'?t.checked:t.value});
 function pfScope(){const s=PF.status,types=PF.data?[...new Set(PF.data.rows.map(r=>r.t))].filter(Boolean):[];
   return `<section class="panel pf-scope"><div class="scope">
   <div class="field"><span class="lab">日期（揽收）${s?` · 已有 ${esc(s.from)} 至 ${esc(s.to)}`:''}</span><div class="seg">${[['month','本月'],['previous','上月'],['days30','近 30 天'],['custom','自定义']].map(([k,v])=>`<button data-pfdate="${k}" aria-pressed="${PF.preset===k}" ${s?'':'disabled'}>${v}</button>`).join('')}</div>
    ${PF.preset==='custom'?`<div class="date-fields"><label>开始 <input type="date" id="pfFrom" value="${PF.from||''}" min="${s?.from||''}" max="${s?.to||''}"></label><label>结束 <input type="date" id="pfTo" value="${PF.to||''}" min="${s?.from||''}" max="${s?.to||''}"></label></div>`:''}</div>
   <div class="field"><span class="lab">包月费分摊</span><div class="seg">${[['ticket','按票数'],['flow','按流向重量段'],['none','不分摊']].map(([k,v])=>`<button data-pfzc="${k}" aria-pressed="${PF.zc===k}">${v}</button>`).join('')}</div></div>
-  <div class="field"><span class="lab">公共成本（元/票）</span><input class="pf-in pf-num" id="pfPub" type="number" step="0.01" min="0" value="${PF.pub}"></div>
+  <div class="field"><span class="lab">公共成本（全站共用）</span>${btn(pfPubLabel(),'data-pfpub aria-expanded="'+PF.pubOpen+'"')}</div>
   <div class="field"><span class="lab">结算对象类型</span><select id="pfType" class="btn">${opt('',!PF.type,'全部类型')}${types.map(t=>opt(t,PF.type===t,t)).join('')}</select></div>
   <div class="field"><span class="lab">搜索客户</span><div class="pf-combo"><input class="pf-in" id="pfQ" style="width:240px" value="${esc(PF.q)}" placeholder="输入结算对象 / 主客户 / 面单账号" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="pfSug" aria-autocomplete="list">${PF.q?'<button class="pf-clear" data-pfclear aria-label="清除搜索">×</button>':''}<div id="pfSug" class="pf-sug" role="listbox" hidden></div></div></div>
   <div class="field act-field">${btn('导出客户表','data-pfexport '+(PF.data?'':'disabled'))}</div>
@@ -144,14 +177,18 @@ document.addEventListener('click',async e=>{if(st.page!=='profit')return;const t
   if(d.pfsort){PF.desc=PF.sort===d.pfsort?!PF.desc:true;PF.sort=d.pfsort;pfRefresh();return}
   if(t.hasAttribute('data-pfclear')){PF.q='';PF.sel=null;render();pfLoadMatrix();$('#pfQ')?.focus();return}
   if(t.hasAttribute('data-pfexport')){pfExport();return}
+  if(t.hasAttribute('data-pfpub')){pfPubToggle();return}
+  if(t.hasAttribute('data-pfpadd')){PF.pubDraft.push(pfNewItem());render();return}
+  if(d.pfpdel!==undefined){PF.pubDraft.splice(+d.pfpdel,1);render();return}
+  if(t.hasAttribute('data-pfpsave')){pfPubSave();return}
   if(t.hasAttribute('data-pfreload')){PF.status=null;PF.error=null;pfLoad();return}
   if(t.hasAttribute('data-pfrefresh')){try{await api('profit/refresh',{});toast('已开始重算，稍后刷新');setTimeout(async()=>{PF.status=await api('profit/status');pfLoad()},15000)}catch(x){toast(x.message)}return}
 });
 let pfTimer=null;
 function pfInput(t){
+  if(t.classList?.contains('pfp')&&t.type!=='checkbox'){const x=PF.pubDraft[+t.closest('[data-pfi]').dataset.pfi];if(x)x[t.dataset.k]=t.value;return}
   const later=fn=>{clearTimeout(pfTimer);pfTimer=setTimeout(()=>{fn();pfRemember();pfRefresh()},350)};
-  if(t.id==='pfPub')later(()=>{PF.pub=Math.max(0,+t.value||0)});
-  else if(t.id==='pfTiers')later(()=>{PF.tiers=t.value});
+  if(t.id==='pfTiers')later(()=>{PF.tiers=t.value});
   else if(t.id==='pfPTiers')later(()=>{PF.ptiers=t.value});
   else if(t.id==='pfQ'){pfSuggest(t.value);later(()=>{PF.q=t.value;if(!t.value)PF.sel=null})}
 }

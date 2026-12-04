@@ -33,7 +33,7 @@ def _handle(h, method, data_dir):
     route = u.path[len('/api/v2/'):]
     try:
         h.safe()
-        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export','profit/status'}, 'POST': {'profit/customers','profit/matrix','profit/refresh','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
+        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export','profit/status','profit/params'}, 'POST': {'profit/customers','profit/matrix','profit/refresh','profit/params','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
         if route not in allowed.get(method,set()):
             return h.reply({'error': '未找到'},404) or True
         wh = warehouse(data_dir)
@@ -52,6 +52,8 @@ def _handle(h, method, data_dir):
                 return h.reply(wh.raw(q['id'])) or True
             if route == 'profit/status':
                 return h.reply(profit.status(wh)) or True
+            if route == 'profit/params':
+                return h.reply(profit.params(wh)) or True
             if route == 'batches':
                 return h.reply(imports.listing(wh)) or True
             if route == 'quotes' and q.get('schema')=='v3':
@@ -85,6 +87,7 @@ def _handle(h, method, data_dir):
             return h.reply(maintain(wh) if req.get('maintain') else backup(wh)) or True
         if route=='profit/customers':return h.reply(profit.customers(wh,req)) or True
         if route=='profit/matrix':return h.reply(profit.matrix(wh,req)) or True
+        if route=='profit/params':return h.reply(profit.save_params(wh,req)) or True
         if route=='profit/refresh':return h.reply(profit.start_refresh(wh)) or True
         if route=='batches/start':return h.reply(imports.create(wh,req)) or True
         if route=='batches/finish':return h.reply(imports.finish(wh,req)) or True

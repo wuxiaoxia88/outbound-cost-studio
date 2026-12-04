@@ -85,5 +85,30 @@ class Cube(unittest.TestCase):
         st = profit.status(self.wh)
         self.assertEqual((st['days'], st['built'], st['stale']), (1, 1, 0))
 
+    def test_public_cost_params(self):
+        profit.refresh(self.wh, today=DAY)
+        rng = {'from': '2026-10-15', 'to': '2026-10-15'}
+        got = profit.customers(self.wh, rng)
+        self.assertTrue(all(r[got['cols'].index('pub')] == 0 for r in got['rows']))
+        self.assertEqual(profit.params(self.wh)['version'], 0)
+        items = [{'id': 'op', 'name': '操作成本', 'mode': 'ticket', 'amount': 0.3},
+                 {'id': 'rent', 'name': '房租', 'mode': 'month', 'amount': 3100},
+                 {'id': 'old', 'name': '停用项', 'mode': 'ticket', 'amount': 9, 'enabled': False},
+                 {'id': 'later', 'name': '未生效', 'mode': 'ticket', 'amount': 9, 'start': '2026-11'}]
+        v = self.wh.version()
+        out = profit.save_params(self.wh, {'items': items, 'expectedVersion': 0})
+        self.assertEqual((out['version'], self.wh.version()), (1, v))            # 不改主库版本，不触发重算
+        with self.assertRaisesRegex(ValueError, '其他人修改'): profit.save_params(self.wh, {'items': items, 'expectedVersion': 0})
+        got = profit.customers(self.wh, rng); i = got['cols'].index('pub')
+        # 10 月只有 1 天、3 票：房租 3100×1/31 摊到 3 票 = 33.33/票；加操作成本 0.3
+        rate = 0.3 + 3100/31/3
+        self.assertAlmostEqual(got['pubRates']['2026-10']['rate'], rate)
+        self.assertAlmostEqual(sum(r[i] for r in got['rows']), 3*rate)
+        mx = profit.matrix(self.wh, rng)
+        self.assertAlmostEqual(sum(r[mx['cols'].index('pub')] for r in mx['rows']), 3*rate)
+        for bad, msg in [([{'id': 'a', 'name': '', 'mode': 'ticket', 'amount': 1}], '名称'), ([{'id': 'a', 'name': 'x', 'mode': 'year', 'amount': 1}], '计算方式'),
+                         ([{'id': 'a', 'name': 'x', 'mode': 'ticket', 'amount': -1}], '非负'), ([{'id': 'a', 'name': 'x', 'mode': 'ticket', 'amount': 1, 'start': '2026-13'}], '年月')]:
+            with self.assertRaisesRegex(ValueError, msg): profit.save_params(self.wh, {'items': bad})
+
 
 if __name__ == '__main__': unittest.main()
