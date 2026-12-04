@@ -34,8 +34,23 @@ async function pfLoad(){const g=++PF.seq;PF.loading=true;PF.error=null;render();
   try{if(!PF.params)PF.params=await api('profit/params');
     if(!PF.status){PF.status=await api('profit/status');if(!PF.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');pfDefaultPreset()}
     const d=await api('profit/customers',{from:PF.from,to:PF.to,biz:PF.biz});if(g!==PF.seq)return;
-    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix()}
+    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix();pfLoadPolicy()}
   catch(e){if(g!==PF.seq)return;PF.loading=false;PF.error=e.message;render()}}
+async function pfLoadPolicy(){if(PF.policy)return;try{PF.policy=await api('policy/status');pfRefresh()}catch(e){PF.policy={error:e.message}}}
+// 政策进度：普惠档位、按基数奖罚、闲置费指标、到期与变化提醒，以及新增一票的边际政策。
+function pfPolicy(){const s=PF.policy;if(!s)return '';
+  if(s.error)return `<section class="panel"><p class="hint">政策进度未读取：${esc(s.error)}</p></section>`;
+  if(!s.rules)return `<section class="panel"><div class="panel-head"><h2>政策进度</h2></div><p class="hint">尚未导入网点政策手册（在 232 上运行 scripts/policy_import.py 手册.xlsx）。</p></section>`;
+  const p=s.progress||{},m=s.marginal,lines=[];
+  if(p.puhui){const x=p.puhui;lines.push(`<li>普惠：${esc(x.day)} ${int(x.tickets)} 票，档位 ${esc(x.tier)}，${f3(x.rate)} 元/票${x.gap?`；再多 ${int(x.gap)} 票升档（${f3(x.nextRate)}）`:''}</li>`)}
+  for(const b of p.bases||[])lines.push(`<li>${esc(b.seg)}：本月 ${int(b.mtd)} 票，进度基数 ${int(b.mtdBase)}（月基数 ${int(b.monthBase)}），已得 <b>${signed(b.value)}</b> 元，预计全月 ${signed(b.projected)} 元</li>`);
+  for(const i of p.idle||[])lines.push(i.shortfall>0?`<li class="up">⚠ 闲置费：指标 ${int(i.target)}，按日均 ${int(i.avgDaily)} 预计差 ${int(i.shortfall)} 票，罚约 <b>${int(i.penalty)}</b> 元${i.needDaily?`；剩余每天需 ${int(i.needDaily)} 票`:''}</li>`:`<li class="down">闲置费：预计达标（指标 ${int(i.target)}）</li>`);
+  for(const e of p.ending||[])lines.push(`<li class="up">⚠ ${esc(e.end)} 到期 ${e.names.length} 项政策：${esc(e.names.join('、'))}，请提前续办</li>`);
+  for(const a of s.alerts||[])lines.push(`<li class="up">⚠ ${esc(a.day)} ${esc(a.text)}</li>`);
+  const mt=m?`<table class="list"><thead><tr><th>新增一票（重量 ≤）</th><th>政策合计</th><th>构成</th></tr></thead><tbody>${m.bands.map(b=>`<tr><td class="num">${b.w} kg</td><td class="num">${f3(b.total)}</td><td class="hint">${b.parts.map(x=>`${esc(x.name.replace(/^26年|政策$/g,''))} ${signed(x.amount)}`).join('；')}</td></tr>`).join('')}</tbody></table>
+   <p class="hint">按 ${int(m.dailyTickets)} 票/天的普惠档位；正数为补贴，不含一客一价（需申请）。${m.idleExtra?`本月闲置费未达标时，新增一票还可少罚 ${f3(m.idleExtra)} 元。`:''}</p>`:'';
+  return `<section class="panel pf-policy"><div class="panel-head"><h2>政策进度 · ${esc(p.month||'')}</h2><span class="hint">截至 ${esc(p.asOf||'')} · ${esc(p.basis||'')} · 手册 ${esc(s.rules.source||'')}（${esc(String(s.rules.imported||'').slice(0,10))} 导入）</span></div>
+   <ul class="pf-pl">${lines.join('')||'<li class="hint">暂无</li>'}</ul>${mt}</section>`}
 async function pfLoadMatrix(){const g=++PF.mxSeq;PF.mxLoading=true;
   const req={from:PF.from,to:PF.to,biz:PF.biz,edges:pfCuts(PF.edges).filter(x=>x>0)};if(PF.sel)req.l1=PF.sel;else if(PF.type)req.t=PF.type;
   try{const m=await api('profit/matrix',req);if(g!==PF.mxSeq)return;PF.mx={...m,rows:m.rows.map(r=>Object.fromEntries(m.cols.map((c,i)=>[c,r[i]])))}}
@@ -55,7 +70,7 @@ function pfBodyHtml(){
   const days=PF.data.days||1,all=pfCalc(list.reduce(pfAdd,{}));
   const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{key:r.l1,t:r.t};pfAdd(a,r);L1.set(r.l1,a)}
   const cust=[...L1.values()].map(a=>({...pfCalc(a),key:a.key,t:a.t,day:a.n/days}));
-  return pfNotes(all)+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
+  return pfNotes(all)+pfPolicy()+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
 }
 // 只重画结果区：筛选栏（含正在输入的搜索框）保持不动，避免打断中文输入法。
 function pfRefresh(){const b=document.getElementById('pfBody');if(!b||!PF.data){render();return}

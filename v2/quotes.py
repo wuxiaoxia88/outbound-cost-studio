@@ -301,13 +301,23 @@ def costs(wh, req):
     """某结算对象（或同类型全部客户、参考客户）在日期范围内按 省 × 0.1kg 的收入与成本拆项。"""
     a, b = _range(req)
     where, args = _scope(req), [a, b]
+    similar = None
     if req.get('l1'): where.append('accountUserName=?'); args.append(req['l1'])
     elif req.get('t'): where.append('accountUserTypeStr=?'); args.append(req['t'])
+    elif req.get('near') is not None: pass
     elif not req.get('all'): raise ValueError('请指定结算对象、类型或全网点')
     with wh.activity():
         c = wh.cursor()
         try:
-            cur = c.execute(_cells_sql(_detail(wh, a, b), ' AND '.join(where)), args)
+            if req.get('near') is not None:                    # 均重相近（±0.1kg）、日均 100 票以上的结算对象，作新客户的重量结构参考
+                try: near = float(req['near'])
+                except (TypeError, ValueError): raise ValueError('均重须为数字')
+                days = (b-a).days+1
+                similar = [r[0] for r in c.execute(f"""SELECT l1 FROM {profit._cube(wh)} WHERE day BETWEEN ? AND ? AND l1<>'' {''.join(' AND '+x for x in profit._scope(req))}
+                    GROUP BY 1 HAVING sum(n)>=? AND abs(sum(wt)/sum(n)-?)<=0.1 ORDER BY sum(n) DESC LIMIT 30""", [a, b, 100*days, near]).fetchall()]
+                if not similar: raise ValueError(f'没有均重在 {near-0.1:.2f}~{near+0.1:.2f}kg 的客户，请换个均重或改用全网点')
+                where.append('accountUserName IN (' + ','.join('?'*len(similar)) + ')'); args.extend(similar)
+            cur = c.execute(_cells_sql(_detail(wh, a, b), ' AND '.join(where) or 'TRUE'), args)
             cols = [d[0] for d in cur.description]; rows = cur.fetchall()
             items = profit.params(wh)['items']
             try: cube = profit._cube(wh); rates, oprates = (profit.pub_rates(c, cube, items, a, b, k) for k in ('pub', 'op'))
@@ -317,7 +327,7 @@ def costs(wh, req):
     def per(rs):                                                # 跨月时按各月网点票数加权
         w = sum(x['n'] for x in rs.values())
         return sum(x['rate']*x['n'] for x in rs.values())/w if w else 0.0
-    return {'cols': cols, 'rows': [list(r) for r in rows], 'pub': per(rates), 'op': per(oprates), 'tickets': n}
+    return {'cols': cols, 'rows': [list(r) for r in rows], 'pub': per(rates), 'op': per(oprates), 'tickets': n, 'similar': similar}
 
 
 # ---------- 报价草稿：测算改价后保存的版本（quotes/drafts.json，全站共用） ----------

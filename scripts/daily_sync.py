@@ -560,6 +560,12 @@ def run(args):
             # 出港账单变化会影响客户真实利润：通知成本服务后台重算盈亏立方体（失败不影响本次同步结果）。
             try: cost.call('/api/v2/profit/refresh',{})
             except Exception: pass
+            # 定时同步（未指定日期）结束后推送政策日报；未配置 Bark 时跳过，失败不影响同步结果。
+            if not args.start:
+                try:
+                    from scripts import notify
+                    notify.daily(cost,Path(args.home).expanduser())
+                except Exception as ex: print(f'政策日报未推送：{ex}',file=sys.stderr)
         print(summary); return int(failed)
 
 

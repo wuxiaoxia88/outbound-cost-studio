@@ -22,18 +22,11 @@ const today=(basis='send',clock=new Date())=>new Intl.DateTimeFormat('en-CA',{ti
 function selected(names,name){const out=names==='all'?[name]:[...names];if(!out.includes(name))out.push(name);if(out.length>8)throw Error('最多同时对比 8 个客户');return out}
 function normalize(s){return {...s,i:s.name,t:s.total||{n:s.n},cr:s.critical||{n:s.criticalN},topProv:s.topProvinces||[],d:[{n:0,fee:0},...(s.distribution||[])]}}
 function referenceParts(t){const diff=(Math.round(t.eq*1000)-Math.round(t.avg*1000))/1000,price=-Math.round(t.gap*1000)/1000;return {diff,price,extra:(Math.round(diff*1000)-Math.round(price*1000))/1000}}
-function ownQuoteCustomer(customers,target,basis){return basis==='selection'&&Array.isArray(customers)&&customers.length===1&&target.trim()===customers[0]}
-function quoteSelection(result,rows,cols){
-  if(!result||(!rows.size&&!cols.size))return {rows:0,cols:0,cells:[]};
-  const selectedRows=[...result.rows,...(result.remoteRows||[])].filter(r=>!rows.size||rows.has(r.flow));
-  const selectedCols=result.bands.map((_,i)=>i).filter(i=>!cols.size||cols.has(i));
-  return {rows:selectedRows.length,cols:selectedCols.length,cells:selectedRows.flatMap(r=>selectedCols.map(i=>r.cells[i]).filter(c=>c&&c.price!=null))};
-}
 const validNumber=s=>String(s).trim()!=='' && /^(?:\d+\.?\d*|\.\d+)$/.test(String(s).trim()) && Number.isFinite(Number(s)) && Number(s)>=0;
 function recalculationPending(start,end,clock=today()){
   const d=new Date(clock+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);const hi=day(d);d.setUTCDate(d.getUTCDate()-3);const lo=day(d);
   return (!start||start<=hi)&&(!end||end>=lo);
 }
-const api={recalculationPending,validNumber,ownQuoteCustomer,quoteSelection,referenceParts,esc,fmt,int,pct,signed,short,dateLabel,importRange,dateRange,today,selected,normalize};
+const api={recalculationPending,validNumber,referenceParts,esc,fmt,int,pct,signed,short,dateLabel,importRange,dateRange,today,selected,normalize};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.V3=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

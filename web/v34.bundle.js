@@ -23,19 +23,12 @@ const today=(basis='send',clock=new Date())=>new Intl.DateTimeFormat('en-CA',{ti
 function selected(names,name){const out=names==='all'?[name]:[...names];if(!out.includes(name))out.push(name);if(out.length>8)throw Error('最多同时对比 8 个客户');return out}
 function normalize(s){return {...s,i:s.name,t:s.total||{n:s.n},cr:s.critical||{n:s.criticalN},topProv:s.topProvinces||[],d:[{n:0,fee:0},...(s.distribution||[])]}}
 function referenceParts(t){const diff=(Math.round(t.eq*1000)-Math.round(t.avg*1000))/1000,price=-Math.round(t.gap*1000)/1000;return {diff,price,extra:(Math.round(diff*1000)-Math.round(price*1000))/1000}}
-function ownQuoteCustomer(customers,target,basis){return basis==='selection'&&Array.isArray(customers)&&customers.length===1&&target.trim()===customers[0]}
-function quoteSelection(result,rows,cols){
-  if(!result||(!rows.size&&!cols.size))return {rows:0,cols:0,cells:[]};
-  const selectedRows=[...result.rows,...(result.remoteRows||[])].filter(r=>!rows.size||rows.has(r.flow));
-  const selectedCols=result.bands.map((_,i)=>i).filter(i=>!cols.size||cols.has(i));
-  return {rows:selectedRows.length,cols:selectedCols.length,cells:selectedRows.flatMap(r=>selectedCols.map(i=>r.cells[i]).filter(c=>c&&c.price!=null))};
-}
 const validNumber=s=>String(s).trim()!=='' && /^(?:\d+\.?\d*|\.\d+)$/.test(String(s).trim()) && Number.isFinite(Number(s)) && Number(s)>=0;
 function recalculationPending(start,end,clock=today()){
   const d=new Date(clock+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);const hi=day(d);d.setUTCDate(d.getUTCDate()-3);const lo=day(d);
   return (!start||start<=hi)&&(!end||end>=lo);
 }
-const api={recalculationPending,validNumber,ownQuoteCustomer,quoteSelection,referenceParts,esc,fmt,int,pct,signed,short,dateLabel,importRange,dateRange,today,selected,normalize};
+const api={recalculationPending,validNumber,referenceParts,esc,fmt,int,pct,signed,short,dateLabel,importRange,dateRange,today,selected,normalize};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.V3=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
 
@@ -199,8 +192,6 @@ function zoneControls(){const cfg=st.meta.config.regionGroups,z=visibleZones(),q
 function zoneBanner(){if(st.pending)return '';const r=st.result,e=r?.zones?.excluded.selected;if(!r?.scope.excludeZones.length)return '';return `<div class="zbanner"><b>已排除 ${r.scope.excludeZones.map(esc).join('、')}</b><span>所选 ${int(e.n)} 票（${pct(e.share)}），网点 ${int(r.zones.excluded.network.n)} 票（${pct(r.zones.excluded.network.share)}）不参与测算</span><button class="linkbtn" data-zall>恢复全部</button></div>`}
 function zonePanel(r){const zs=r.zones.rows.map(z=>({...z,distribution:r.weightRange?z.rangeDistribution:z.distribution})),max=Math.max(.01,...zs.flatMap(z=>z.distribution.map(n=>z.n?n/z.n:0)));return `<section class="panel" id="zonePanel"><div class="panel-head"><h2>区域分布</h2><span class="hint">按流向区域分组 · 单票为账单费用 · 小图为${r.weightRange?esc(r.rangeLabel):'全部重量'}的票量结构 · 保留排除前数据供对照</span></div><div class="tw"><table class="list fin zt"><thead><tr>${['区域','票数','占比','均重 kg','账单单票 元','每公斤 元','网点该区单票 元','重量结构',''].map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${zs.map(z=>`<tr class="${z.included?'':'off'}"><th><b>${esc(z.name)}</b><span class="hint"> ${esc(z.provinces.slice(0,4).join(' '))}${z.provinces.length>4?' 等 '+z.provinces.length+' 省':''}</span></th><td class="num">${int(z.n)}</td><td><div class="zbar"><i style="width:${z.share*100}%"></i></div><span class="num">${pct(z.share)}</span></td><td class="num">${fmt(z.avgW)}</td><td class="num">${fmt(z.avgSystem,3)}</td><td class="num">${fmt(z.systemPerKg,3)}</td><td class="num">${fmt(z.network.avgSystem,3)}</td><td><svg class="zspark" viewBox="0 0 120 26" role="img" aria-label="${esc(z.name)}重量结构">${z.distribution.map((n,i)=>{const h=z.n?n/z.n/max*24:0;return `<rect x="${i*120/z.distribution.length+1}" y="${25-h}" width="${Math.max(.5,120/z.distribution.length-2)}" height="${h}" rx="1"/>`}).join('')}</svg></td><td><button class="zchip sm" data-zone="${esc(z.name)}" aria-pressed="${z.included}">${z.included?'参与测算':'已排除'}</button></td></tr>`).join('')}</tbody></table></div>${r.zones.ungroupedN?`<p class="hint">另有未分组 ${int(r.zones.ungroupedN)} 票照常参与测算，不列入区域视图。</p>`:''}</section>`}
 function zoneHeatPanel(r){const rows=r.heat.rows.flatMap(z=>[z,...(st.expandedZones.includes(z.flow)?z.provinces:[])]),fake={...r,level:'zone-render',heat:{...r.heat,rows,rest:null,rowCount:0}};const box=document.createElement('div');box.innerHTML=heatPanel(fake);box.querySelector('.panel-head .hint').textContent='区域按方案顺序排列；展开查看省份，点省份格子查看明细';for(const row of box.querySelectorAll('tbody tr')){const header=row.querySelector('.rowh'),name=header?.textContent;if(r.heat.rows.some(z=>z.flow===name)){row.classList.add('zrow');header.innerHTML=`<button class="ztoggle" data-expandzone="${esc(name)}" aria-expanded="${st.expandedZones.includes(name)}"><span class="car">${st.expandedZones.includes(name)?'▾':'▸'}</span>${esc(name)}</button>`;row.querySelectorAll('[data-flow]').forEach(c=>{c.removeAttribute('data-flow');c.removeAttribute('data-band');c.removeAttribute('tabindex')})}else if(!row.classList.contains('foot'))row.classList.add('zsub')}if(r.zones.ungroupedN)box.insertAdjacentHTML('beforeend',`<p class="hint">区域合计仅含已分组省份；另有未分组 ${int(r.zones.ungroupedN)} 票计入概览。</p>`);return box.innerHTML}
-function quoteZoneRows(rows,td,disabled,r){const groups=visibleZones(r.regionGroups||st.meta.config.regionGroups);return [...groups.map(g=>({name:g.name,provinces:g.provinces})),{name:null,provinces:[]}].map(g=>{const rs=rows.filter(x=>x.zone===g.name||(!x.zone&&!g.name));if(!rs.length)return '';return `<tr class="qzone"><th colspan="8">${esc(g.name||'未分组')} <span class="hint">${esc(g.provinces.join(' '))}</span></th></tr>`+rs.map(row=>`<tr><th style="text-align:left"><label><input type="checkbox" data-qrow="${esc(row.flow)}" aria-label="选择 ${esc(row.flow)} 行" ${qs.rows.has(row.flow)?'checked':''} ${disabled?'disabled':''}> ${esc(mobileLayout()?short(row.flow):row.flow)}</label></th>${row.cells.map(td).join('')}</tr>`).join('')}).join('')}
-function remoteQuoteTable(r,td,disabled){return r.remoteRows?.length?`<div class="remote"><div class="panel-head"><h2>偏远区域单独报价</h2><span class="hint">按未排除的全部数据计算；不计入上方收入、毛利估算</span></div><div class="tw"><table class="quote"><thead><tr><th>流向</th>${r.bands.map(b=>`<th>${esc(b.label)}</th>`).join('')}</tr></thead><tbody>${quoteZoneRows(r.remoteRows,td,disabled,r)}</tbody></table></div></div>`:''}
 function skeleton(){return `<section class="skeleton" role="status" aria-label="正在计算成本"><div class="sk-cards">${Array.from({length:8},()=>'<div class="sk sk-card"></div>').join('')}</div><div class="sk sk-panel"></div><div class="sk sk-panel"></div></section>`}
 let zoneDraft=null,zoneDirty=false,pickProvince=null,zoneSaving=false;
 function zoneConfig(){return zoneDraft||(zoneDraft=JSON.parse(JSON.stringify(st.meta.config.regionGroups)))}
@@ -305,6 +296,8 @@ document.addEventListener('keydown',e=>{if(e.key!=='Tab')return;const root=!docu
 ;
 // v34.js
 'use strict';
+// 旧「报价」页已下线（v3.13.0）；成本模拟、设置等仍会重置这个状态对象，保留空壳。
+const qs={result:null,saved:null,error:null,context:null,overrides:{}};
 const {esc,fmt,int,pct,signed,short}=V3;
 const $=s=>document.querySelector(s), CC=['var(--k1)','var(--k2)','var(--k3)','var(--k4)','var(--k5)','var(--k6)','var(--k7)','var(--k8)'];
 const st={excludeZones:[],expandedZones:[],sim:null,simOpen:false,comparePrevious:false,heatUnit:'share',rankSort:'n',rankAsc:false,page:'analysis',sel:'all',unit:'share',colorMode:'cost',level:'province',expand:false,showAll:false,rankAll:false,openGroup:null,
@@ -397,7 +390,6 @@ function renderPage(){
   if(!st.meta)return;
   $('#versionTag').textContent='v'+st.meta.version;$('#versionTag').title=`发布 ${st.meta.released} · 数据版本 ${st.meta.dataVersion}`;
   renderAppearance();hideTip();
-  if(st.page==='quote'){renderQuote();return}
   if(st.page==='profit'){renderProfit();return}
   if(st.page==='cquote'){renderCQuote();return}
   if(st.page==='data'){$('#app').innerHTML=(mobileLayout()?mobileSettings():settingsPage()+appearancePanel()+zoneEditor()+bandSchemesPanel());renderAppearance();return}
@@ -440,13 +432,13 @@ async function openCell(target,page=1){
   catch(e){if(g!==drawerSeq)return;host.innerHTML=`<aside class="drawer" role="dialog" aria-label="格子明细"><button class="xbtn" id="xbtn" aria-label="关闭明细">×</button><p role="alert">${esc(e.message)}</p></aside>`;$('#xbtn').focus()}
 }
 function renderDrawer(){const {scope,data:d}=st.drawer,t=d.total,ref=d.ref,n=t.n||1,comp=[['派费',t.disp/n,ref.disp,'var(--c-main)'],['中转费',t.tran/n,ref.tran,'var(--c-sub)'],['面单加价',t.mf/n,ref.mf,'var(--c-low)']];
-  $('#drawer').innerHTML=`<aside class="drawer" role="dialog" aria-label="格子明细"><button class="xbtn" id="xbtn" aria-label="关闭明细">×</button><div><div class="eyebrow">${esc(scope.customerLabel)}</div><h3>${esc(scope.flow.replace('/',' · '))} · ${esc(scope.label)}</h3></div><div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="kpi"><span class="k">票数</span><span class="v num" style="font-size:20px">${int(t.n)}</span><span class="s">均重 ${fmt(t.avgW)} kg</span></div><div class="kpi"><span class="k">单票实际成本</span><span class="v num" style="font-size:20px">${fmt(t.avg,3)}</span></div><div class="kpi"><span class="k">网点同类件成本</span><span class="v num" style="font-size:20px">${fmt(ref.avg,3)}</span><span class="s">账单差 ${signed(d.gap)}</span></div></div><div><div class="eyebrow">成本构成（元/票）</div><div class="stack" style="margin:6px 0">${comp.map(([k,v,,col])=>`<i style="width:${Math.max(0,t.avgSystem?v/t.avgSystem*100:0)}%;background:${col}" title="${k} ${fmt(v,3)}"></i>`).join('')}</div><div class="kv"><span class="hint">项目</span><span class="hint">本格</span><span class="hint">网点账单</span>${comp.map(([k,v,m,col])=>`<span><i class="sw" style="background:${col}"></i>${k}</span><span class="num">${fmt(v,3)}</span><span class="num">${fmt(m,3)}</span>`).join('')}${d.simulationLines.map(x=>`<span>模拟：${esc(x.name)}</span><span class="num">${signed(x.per)}</span><span class="hint">—</span>`).join('')}<span>实际合计</span><span class="num">${fmt(t.avg,3)}</span><span class="num">${fmt(ref.avg,3)}</span></div></div>${d.cities.length?`<div><div class="eyebrow">城市明细（前 8 个）</div><div class="kv"><span class="hint">城市</span><span class="hint">票数</span><span class="hint">单票 / 网点</span>${d.cities.slice(0,8).map(c=>`<span>${esc(c.flow.split('/')[1])}</span><span class="num">${int(c.n)}</span><span class="num">${fmt(c.avg,3)} / ${fmt(c.ref.avg,3)}</span>`).join('')}</div></div>`:''}<p class="hint">网点参考按本格相同的 0.1kg 重量分布折算。网点列仅为账单费用；账单差不受成本模拟影响。</p><div><div class="eyebrow">运单列表 · ${int(d.totalRows)} 票</div><div class="tw"><table class="list"><thead><tr><th>运单</th><th>重量 kg</th><th>实际成本</th><th></th></tr></thead><tbody>${d.rows.map(x=>`<tr><td class="num">${esc(x.waybill)}</td><td class="num">${fmt(x.weight)}</td><td class="num">${fmt(x.actual,3)}</td><td><button class="more" data-raw="${x.id}">原始</button></td></tr>`).join('')}</tbody></table></div><div class="row">${btn('上一页',`data-detailpage="${d.page-1}" ${d.page===1?'disabled':''}`)}<span class="hint">${d.page} / ${Math.max(1,Math.ceil(d.totalRows/d.pageSize))} 页</span>${btn('下一页',`data-detailpage="${d.page+1}" ${d.page*d.pageSize>=d.totalRows?'disabled':''}`)}</div><section id="rawRecord" aria-live="polite"></section></div><div><div class="eyebrow">报价范围</div><p class="hint">${esc(scope.customerLabel)} · ${esc(scope.flow)} · ${esc(scope.label)} · ${esc(d.quoteScope.start||'不限')} 至 ${esc(d.quoteScope.end||'不限')}</p>${btn('按此范围报价','id="rangeQuote"')}</div></aside>`;
+  $('#drawer').innerHTML=`<aside class="drawer" role="dialog" aria-label="格子明细"><button class="xbtn" id="xbtn" aria-label="关闭明细">×</button><div><div class="eyebrow">${esc(scope.customerLabel)}</div><h3>${esc(scope.flow.replace('/',' · '))} · ${esc(scope.label)}</h3></div><div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="kpi"><span class="k">票数</span><span class="v num" style="font-size:20px">${int(t.n)}</span><span class="s">均重 ${fmt(t.avgW)} kg</span></div><div class="kpi"><span class="k">单票实际成本</span><span class="v num" style="font-size:20px">${fmt(t.avg,3)}</span></div><div class="kpi"><span class="k">网点同类件成本</span><span class="v num" style="font-size:20px">${fmt(ref.avg,3)}</span><span class="s">账单差 ${signed(d.gap)}</span></div></div><div><div class="eyebrow">成本构成（元/票）</div><div class="stack" style="margin:6px 0">${comp.map(([k,v,,col])=>`<i style="width:${Math.max(0,t.avgSystem?v/t.avgSystem*100:0)}%;background:${col}" title="${k} ${fmt(v,3)}"></i>`).join('')}</div><div class="kv"><span class="hint">项目</span><span class="hint">本格</span><span class="hint">网点账单</span>${comp.map(([k,v,m,col])=>`<span><i class="sw" style="background:${col}"></i>${k}</span><span class="num">${fmt(v,3)}</span><span class="num">${fmt(m,3)}</span>`).join('')}${d.simulationLines.map(x=>`<span>模拟：${esc(x.name)}</span><span class="num">${signed(x.per)}</span><span class="hint">—</span>`).join('')}<span>实际合计</span><span class="num">${fmt(t.avg,3)}</span><span class="num">${fmt(ref.avg,3)}</span></div></div>${d.cities.length?`<div><div class="eyebrow">城市明细（前 8 个）</div><div class="kv"><span class="hint">城市</span><span class="hint">票数</span><span class="hint">单票 / 网点</span>${d.cities.slice(0,8).map(c=>`<span>${esc(c.flow.split('/')[1])}</span><span class="num">${int(c.n)}</span><span class="num">${fmt(c.avg,3)} / ${fmt(c.ref.avg,3)}</span>`).join('')}</div></div>`:''}<p class="hint">网点参考按本格相同的 0.1kg 重量分布折算。网点列仅为账单费用；账单差不受成本模拟影响。</p><div><div class="eyebrow">运单列表 · ${int(d.totalRows)} 票</div><div class="tw"><table class="list"><thead><tr><th>运单</th><th>重量 kg</th><th>实际成本</th><th></th></tr></thead><tbody>${d.rows.map(x=>`<tr><td class="num">${esc(x.waybill)}</td><td class="num">${fmt(x.weight)}</td><td class="num">${fmt(x.actual,3)}</td><td><button class="more" data-raw="${x.id}">原始</button></td></tr>`).join('')}</tbody></table></div><div class="row">${btn('上一页',`data-detailpage="${d.page-1}" ${d.page===1?'disabled':''}`)}<span class="hint">${d.page} / ${Math.max(1,Math.ceil(d.totalRows/d.pageSize))} 页</span>${btn('下一页',`data-detailpage="${d.page+1}" ${d.page*d.pageSize>=d.totalRows?'disabled':''}`)}</div><section id="rawRecord" aria-live="polite"></section></div></aside>`;
 }
 async function rawRecord(id){const g=drawerSeq;const slot=$('#rawRecord');slot.dataset.id=id;slot.innerHTML='<p role="status">正在读取原始记录…</p>';try{const d=await api('raw?id='+encodeURIComponent(id));if(g!==drawerSeq||$('#rawRecord')?.dataset.id!==id)return;slot.innerHTML=`<h4>原始记录</h4><p class="hint">文件：${esc(d.source.file)}<br>工作表：${esc(d.source.sheet)} · 第 ${int(d.source.line)} 行</p><dl class="raw-fields">${Object.entries(d.raw).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;slot.scrollIntoView({block:'nearest'})}catch(e){if(g===drawerSeq)slot.textContent=e.message}}
 
 document.addEventListener('click',async e=>{const t=e.target.closest('button,[data-flow],tr[data-solo]');if(!t||t.disabled||(st.pending&&t.closest('#results')))return;
   if(t.id==='xbtn'){closeDrawer();return}
-  if(t.dataset.page){if(st.page==='data'&&!captureSettings())return;if(t.dataset.page==='quote'){enterQuote();return}if(t.dataset.page===st.page)return;closeDrawer(false);st.page=t.dataset.page;closeCostBubble();if(st.page==='analysis'&&st.dirtyWidth){st.dirtyWidth=false;schedule('改重量段')}else render();return}
+  if(t.dataset.page){if(st.page==='data'&&!captureSettings())return;if(t.dataset.page===st.page)return;closeDrawer(false);st.page=t.dataset.page;closeCostBubble();if(st.page==='analysis'&&st.dirtyWidth){st.dirtyWidth=false;schedule('改重量段')}else render();return}
   if(t.id==='retry'){schedule('重试');return}
   if(t.dataset.cust==='all'){choose('all');return}
   if(t.dataset.solo){choose([t.dataset.solo]);window.scrollTo({top:0});return}
@@ -591,7 +583,7 @@ function drawCostBubble(){document.querySelector('#costBubble')?.remove();const 
  rows+=tr('账单合计',['fee'],'bt');
  if(sim.count)rows+=`<tr class="bg simulation-row"><th>成本模拟（已开 ${sim.count} 项）</th><td class="num">${fmt(kg?sim.perKg:sim.perTicket,3)}</td>${kg?`<td class="num">${fmt(add,3)}</td><td class="num">0.000</td>`:cust?'<td class="num">—</td>':''}</tr><tr class="bt actual-total"><th>实际合计</th><td class="num">${fmt(kg?actual.perKg:actual.avg,3)}</td>${kg?`<td class="num">${f?fmt(f.first+add,3):'—'}</td><td class="num">${f?fmt(f.continuation,3):'—'}</td>`:cust?'<td class="num">—</td>':''}</tr>`;
  const form=kg?f?`≈ <b>${fmt(f.first+add,3)}</b> 元/票 + <b>${fmt(f.continuation,3)}</b> 元/kg ×（重量 − ${b.scope.band.lo}）${f.fallback?`<p class="hint">${esc(c.reason)}：${esc(FocusMath.label(b.data.fallbackRange))}，${int(f.n)}票。</p>`:''}`:esc(c.reason||'无数据'):'';
- body=`<p class="hint">${int(c.n)}票 · 均重${fmt(c.avgW)}kg · 单票${fmt(actual.avg,3)}元 · 每公斤${fmt(actual.perKg,3)}元</p><div class="bb-m"><b>${sim.count?'成本构成（含模拟）':'账单费用构成'}</b><div class="seg"><button data-bmode="ticket" aria-pressed="${!kg}">按票</button><button data-bmode="kg" aria-pressed="${kg}">按公斤</button></div></div>${form?`<div class="bb-f">${form}</div>`:''}<table class="bb-t"><thead><tr><th>项目</th><th>${kg?'平均 元/kg':'元/票'}</th>${kg?'<th>首重 元/票</th><th>续重 元/kg</th>':cust?'<th>网点同格</th>':''}</tr></thead><tbody>${rows}</tbody></table>${cust?`<p class="hint">网点同流向同段：${fmt(kg?n.perKg:n.avg,3)} ${kg?'元/kg':'元/票'}${kg&&n.fit?` · 首重${fmt(n.fit.first,3)} + 续重${fmt(n.fit.continuation,3)}${n.fit.fallback?'（当前范围同流向重货拟合）':''}`:''}</p>`:''}<p class="hint">返利单列，不计入账单合计：中转返利 ${fmt(parts.rebateTransit?.perTicket,3)} 元/票；二级中转返利 ${fmt(parts.rebateDispatch?.perTicket,3)} 元/票。${sim.count?'实际合计 = 账单合计 + 成本模拟，与矩阵格子一致。'+(kg?'模拟按本格平均元/票摊入首重；账单拟合与网点参考不受影响。':'网点同格列为账单口径。'):'费用构成未含成本模拟。'}</p><div class="bb-act"><button class="btn" data-bwaybill>查看运单</button><button class="btn" data-bquote>按此范围报价</button></div>`}
+ body=`<p class="hint">${int(c.n)}票 · 均重${fmt(c.avgW)}kg · 单票${fmt(actual.avg,3)}元 · 每公斤${fmt(actual.perKg,3)}元</p><div class="bb-m"><b>${sim.count?'成本构成（含模拟）':'账单费用构成'}</b><div class="seg"><button data-bmode="ticket" aria-pressed="${!kg}">按票</button><button data-bmode="kg" aria-pressed="${kg}">按公斤</button></div></div>${form?`<div class="bb-f">${form}</div>`:''}<table class="bb-t"><thead><tr><th>项目</th><th>${kg?'平均 元/kg':'元/票'}</th>${kg?'<th>首重 元/票</th><th>续重 元/kg</th>':cust?'<th>网点同格</th>':''}</tr></thead><tbody>${rows}</tbody></table>${cust?`<p class="hint">网点同流向同段：${fmt(kg?n.perKg:n.avg,3)} ${kg?'元/kg':'元/票'}${kg&&n.fit?` · 首重${fmt(n.fit.first,3)} + 续重${fmt(n.fit.continuation,3)}${n.fit.fallback?'（当前范围同流向重货拟合）':''}`:''}</p>`:''}<p class="hint">返利单列，不计入账单合计：中转返利 ${fmt(parts.rebateTransit?.perTicket,3)} 元/票；二级中转返利 ${fmt(parts.rebateDispatch?.perTicket,3)} 元/票。${sim.count?'实际合计 = 账单合计 + 成本模拟，与矩阵格子一致。'+(kg?'模拟按本格平均元/票摊入首重；账单拟合与网点参考不受影响。':'网点同格列为账单口径。'):'费用构成未含成本模拟。'}</p><div class="bb-act"><button class="btn" data-bwaybill>查看运单</button></div>`}
  el.innerHTML=`<div class="bb-h"><b>${esc(b.scope.flow)} · ${esc(b.scope.label)}</b><button class="xbtn" data-bclose aria-label="关闭成本构成">×</button></div>${body}`;document.body.append(el);bubbleAnchor?.classList.add('picked');if(!mobileLayout()&&bubbleAnchor?.isConnected){const rc=bubbleAnchor.getBoundingClientRect(),w=el.offsetWidth,h=el.offsetHeight;el.style.left=Math.max(8,Math.min(rc.left+rc.width/2-w/2,innerWidth-w-8))+scrollX+'px';el.style.top=(rc.bottom+h+12>innerHeight&&rc.top>h+8?rc.top-h-6:rc.bottom+6)+scrollY+'px'}el.focus({preventScroll:true})}
 async function exportHeavy(){const r=st.result;try{const res=await fetch('/api/v2/analysis/export',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':st.token},body:JSON.stringify({snapshotId:r.snapshotId,modules:['heavy'],heavyView:st.costView,costUnit:st.costUnit})});if(!res.ok)throw Error((await res.json()).error);const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');a.href=url;a.download=`重货成本表_${selName()}_${r.rangeLabel}_${r.scope.start}_${r.scope.end}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){toast(e.message)}}
 function changeFocusBands(){focusState.expanded=[];bm.changes={};focusState.bandError='';focusUrl();schedule('改重量段')}
@@ -615,7 +607,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button,[da
  if(t.hasAttribute('data-bclose')){closeCostBubble();bubbleAnchor?.focus();return}
  if(t.dataset.bmode){focusState.bubble.mode=t.dataset.bmode;drawCostBubble();return}
  if(t.hasAttribute('data-bwaybill')){const scope=focusState.bubble.scope;closeCostBubble();st.drawer={scope};openCell(null);return}
- if(t.hasAttribute('data-bquote')){const scope={...focusState.bubble.scope};if(scope.level==='zone'){scope.flows=st.result.heat.allRows.find(x=>x.flow===scope.flow)?.provinces.map(x=>x.flow)||[];scope.level='province';delete scope.flow}closeCostBubble();enterQuote(scope);return}
+
  if(t.dataset.chartband!==undefined){const bar=st.result.weightDistribution.bins[+t.dataset.chartband],mid=(bar.lo+bar.hi)/2,b=st.result.bands.find(b=>mid>b.lo&&(b.hi==null||mid<=b.hi))||bar;bandActions(b,t);return}
  if(t.hasAttribute('data-bandclose'))document.querySelector('#bandActions')?.remove();
  if(t.dataset.chartSplit){const [lo,hi]=t.dataset.chartSplit.split('|').map(Number),b=st.result.bands.find(b=>lo>=b.lo&&(b.hi==null||hi<=b.hi));if(b){focusState.expanded=[...new Set([...focusState.expanded,b.label])];focusUrl();document.querySelector('#bandActions')?.remove();schedule('细分图中重量段')}}
@@ -650,85 +642,6 @@ window.addEventListener('resize',()=>{fitSheets();const on=mobileLayout();if(on!
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',updateThemeColor);
 window.addEventListener('beforeprint',()=>{const s=document.querySelector('#report .sheets');if(s)s.style.zoom=''});window.addEventListener('afterprint',fitSheets);
 document.addEventListener('focusin',e=>{const input=e.target.closest('input[data-q]');if(!mobileLayout()||!input)return;const c=[...(qs.result?.rows||[]),...(qs.result?.remoteRows||[])].flatMap(r=>r.cells).find(c=>c.key===input.dataset.q);if(!c)return;input.dataset.tip=`成本 ${fmt(c.cost,3)} 元/票 · ${int(c.n)} 票${c.source!=='own'?' · 参考'+(c.source==='province'?'网点':'全网'):''}`;showTip(input)});
-
-;
-// v34-quote.js
-'use strict';
-const qs={includeAddon:false,target:'',basis:'selection',subsidyMode:'target',subsidyType:'',mode:'percent',value:20,overrides:{},rows:new Set(),cols:new Set(),all:false,result:null,pending:false,error:null,saved:null,list:[],generation:0,bulkMode:'fixed',bulkValue:.1};
-let qt=null;
-function ownQuote(){return V3.ownQuoteCustomer(qs.saved?qs.result.request.customers:st.sel,qs.target,qs.basis)}
-function defaultQuoteSubsidy(){qs.subsidyMode='target';qs.subsidyType=''}
-function quoteRequest(){return {...request(),weightRange:null,expandBand:[],bands:{mode:'smart'},costUnit:'auto',level:qs.level==='city'?'city':'province',schema:'v3',target:qs.target,basis:qs.basis,subsidyType:qs.subsidyType,subsidyMode:qs.subsidyMode,mode:qs.mode,value:qs.value,overrides:{...qs.overrides},flows:qs.flows,includeAddon:qs.includeAddon}}
-function enterQuote(scope){
-  NumericInputs.clear('quote.');
-  const context=JSON.stringify({customers:st.sel,start:st.start,end:st.end,dateBasis:st.dateBasis,version:st.meta.dataVersion,simulation:st.sim,excludeZones:st.excludeZones});
-  if(!scope&&qs.context===context&&qs.result){closeDrawer(false);st.page='quote';render();refreshQuotes();return}qs.context=context;
-  qs.level=scope?.level||st.level;qs.overrides={};qs.saved=null;qs.result=null;qs.rows.clear();qs.cols.clear();qs.flows=scope?(scope.flows||[scope.flow]):undefined;
-  qs.includeAddon=false;qs.target=Array.isArray(st.sel)&&st.sel.length===1?st.sel[0]:'';qs.basis='selection';defaultQuoteSubsidy();
-  if(scope)for(let i=0;i<7;i++){const b=[[0,.5],[.5,1],[1,1.5],[1.5,2],[2,3],[3,5],[5,Infinity]][i];if(b[1]>scope.band.lo&&b[0]<(scope.band.hi??Infinity))qs.cols.add(i)}
-  if(scope)for(const f of qs.flows)qs.rows.add(f);
-  closeDrawer(false);st.page='quote';refreshQuotes();updateQuote();
-}
-async function refreshQuotes(){try{qs.list=(await api('quotes?schema=v3')).quotes;if(st.page==='quote'&&!document.activeElement?.matches('input'))render()}catch(e){toast(e.message)}}
-function updateQuote(){const g=++qs.generation;clearTimeout(qt);qs.pending=true;qs.error=null;qs.saved=null;render();qt=setTimeout(async()=>{try{const r=await api('quote/preview',quoteRequest());if(g!==qs.generation)return;qs.result=r;qs.pending=false;render()}catch(e){if(g!==qs.generation)return;qs.pending=false;qs.error=e.message;render()}},200)}
-function renderQuote(){
- const active=document.activeElement,identity=active?.id||null,key=active?.dataset.q,start=active?.selectionStart,end=active?.selectionEnd;
- $('#app').innerHTML=(st.weightRange?`<div class="range-strip">分析页当前聚焦 ${esc(FocusMath.label(st.weightRange))}，报价不受影响（仍为全部重量段）。</div>`:'')+quotePage();const next=key?[...document.querySelectorAll('[data-q]')].find(x=>x.dataset.q===key):identity?document.getElementById(identity):null;
- if(next&&!next.disabled&&next.tagName==='INPUT'){next.focus({preventScroll:true});try{if(start!=null)next.setSelectionRange(start,end)}catch{}}
-}
-function quotePage(){const r=qs.result,t=r?{...r.summary,editedCells:r.summary.editedCells+(r.remoteStats?.editedCells||0),lossCells:r.summary.lossCells+(r.remoteStats?.lossCells||0)}:null,disabled=qs.pending||!!qs.saved,selection=V3.quoteSelection(r,qs.rows,qs.cols);
-  const td=x=>x.price==null?'<td class="none">—</td>':`<td class="${x.source!=='own'?'ref':''} ${x.edited?'edited':''} ${x.loss?'loss':''}"><input class="num" data-q="${esc(x.key)}" data-number="quote.cell.${esc(x.key)}" data-committed="${qs.overrides[x.key]??x.price}" value="${esc(qs.pending&&qs.overrides[x.key]!==undefined?qs.overrides[x.key]:x.price.toFixed(1))}" inputmode="decimal" aria-label="${esc(x.key)} 报价" ${qs.saved?'disabled':''}><small class="num">成本 ${fmt(x.cost,3)} · ${x.source==='province'?'<span class="tag">参考网点</span>':x.source==='nation'?'<span class="tag">参考全网</span>':int(x.n)+'票'}</small></td>`;
-  return `<section class="panel"><fieldset class="qbar" ${qs.saved?'disabled':''}>
-    <div class="field"><label for="qTarget">报价客户</label><input id="qTarget" type="text" list="quoteCustomers" value="${esc(qs.target)}" placeholder="选择或输入新客户"><datalist id="quoteCustomers">${st.meta.customers.map(x=>`<option value="${esc(x.name)}"></option>`).join('')}</datalist></div>
-    <div class="field"><label for="qBasis">成本依据</label><select id="qBasis">${opt('selection',qs.basis==='selection','当前选择：'+(qs.saved?(r.request.customers==='all'?'全部客户':r.request.customers.join('、')):selName()).slice(0,16))}${opt('network',qs.basis==='network','网点整体')}</select></div>
-    <div class="field"><span class="lab">退改附加成本</span><label class="check"><input type="checkbox" id="qAddon" ${qs.includeAddon?'checked':''} ${r?.addonPer==null?'disabled':''}> 附加本客户 +${fmt(r?.addonPer,3)}/票</label></div>
-    <div class="field"><label for="qSub">客户补贴</label><select id="qSub">${qs.saved&&qs.subsidyMode==='existing'?opt('__existing__',true,'沿用现有补贴'):''}${opt('',qs.subsidyMode!=='existing'&&!qs.subsidyType,'无补贴')}${[...new Set(st.meta.config.subsidyPolicies.map(p=>p.type))].map(s=>opt(s,qs.subsidyMode!=='existing'&&s===qs.subsidyType,s)).join('')}</select>${!ownQuote()?'<small class="hint">新客户请选择适用补贴</small>':''}</div>
-    <div class="field"><span class="lab">加价方式</span><div class="seg">${['percent','fixed'].map(m=>`<button data-qmode="${m}" aria-pressed="${qs.mode===m}">${m==='percent'?'成本 + %':'每票 + 元'}</button>`).join('')}</div></div>
-    <div class="field"><label for="qVal">${qs.mode==='percent'?'加价 %':'加价 元/票'}</label><input id="qVal" type="text" inputmode="decimal" data-number="quote.value" data-committed="${qs.value}" value="${qs.value}"></div>
-    <div class="qactions">${btn('恢复建议价',`id="qReset" ${Object.keys(qs.overrides).length?'':'disabled'}`)}${btn('保存报价',`id="qSave" ${qs.pending||qs.error||!r?'disabled':''}`)}<button class="btn primary" id="qExport" ${qs.pending||qs.error||!r?'disabled':''}>确认并导出 Excel</button></div>
-    <span class="hint" role="status">${qs.pending?'正在更新报价…':''}</span></fieldset>${qs.flows?`<p class="hint">抽屉所选流向：${esc(qs.flows.join('、'))} · 已勾选对应重量段，报价表保留完整重量网格 · ${btn('恢复全部流向','id="qAllFlows"')}</p>`:''}
-    ${qs.saved?`<div class="row"><b>已保存报价 · ${esc(r.target)}</b>${btn('返回新报价','id="qNew"')}<a class="btn primary" href="/api/v2/quotes/export?schema=v3&id=${qs.saved}" download>再次导出 Excel</a></div>`:''}</section>
-    ${qs.error?`<section class="panel" role="alert">${esc(qs.error)} ${btn('恢复建议价并重算','id="qReset"')}</section>`:''}
-    ${r?`<div class="quote-results ${qs.pending?'pending':''}"><section class="kpis quote-kpis">
-    <div class="kpi"><span class="k">按样本结构估算收入</span><span class="v num">${fmt(t.revenue)}</span><span class="s">${int(t.pricedN)} 票 × 对应报价${t.missingN?' · '+int(t.missingN)+' 票缺参考价':''}</span></div>
-    <div class="kpi"><span class="k">估算毛利</span><span class="v num">${fmt(t.profit)}</span><span class="s">毛利率 ${pct(t.margin)}</span></div><div class="kpi"><span class="k">人工改价</span><span class="v num">${t.editedCells}</span><span class="s">黄框为已改</span></div><div class="kpi ${t.lossCells?'alert':''}"><span class="k">低于成本</span><span class="v num">${t.lossCells}</span><span class="s">红框格子需要确认</span></div></section>
-    <section class="panel"><div class="panel-head"><h2>报价表 · ${esc(r.target||'未命名客户')}</h2><span class="hint">元/票，保留 1 位小数 · 深色标签为主要重量 · 斜纹格：样本不足 30 票，参考网点或全网同重量段</span></div>
-    <fieldset class="bulkbar" ${disabled?'disabled':''}><span>批量调整 · 已选 ${selection.rows} 行 × ${selection.cols} 列 · 将修改 ${selection.cells.length} 格</span>${btn('全选行列','id="qSelectAll"')}${btn('清空选择','id="qClear"')}<select id="qBulkMode" aria-label="批量调整方式">${[['fixed','+ 元'],['percent','+ %'],['set','设为']].map(([v,label])=>opt(v,qs.bulkMode===v,label)).join('')}</select><input id="qBulkValue" type="text" inputmode="decimal" data-number="quote.bulk" data-committed="${qs.bulkValue}" value="${esc(qs.bulkValue)}" step="0.1" aria-label="批量调整数值">${btn('应用到选中格','id="qApply"')}</fieldset>
-    <div class="tw"><table class="quote"><thead><tr><th style="text-align:left">流向</th>${r.bands.map((b,i)=>`<th><label><input type="checkbox" data-qcol="${i}" aria-label="选择 ${esc(b.label)} 列" ${qs.cols.has(i)?'checked':''} ${disabled?'disabled':''}> <span class="num">${b.label}</span></label><br><span class="cls ${b.cls}">${pct(b.share)}</span></th>`).join('')}</tr></thead><tbody>${quoteZoneRows(r.rows,td,disabled,r)}</tbody></table></div>
-    ${remoteQuoteTable(r,td,disabled)}<p class="hint">导出给客户的 Excel 只有流向、重量段和报价，不含成本、毛利和其他客户信息。成本含当前已开启的模拟项；增值附加由本页勾选控制，只摊入一次。客户补贴为额外指定扣减，默认无补贴。</p></section></div>`:'<section class="panel" role="status">正在核算报价…</section>'}
-    <section class="panel"><div class="panel-head"><h2>已保存的报价</h2></div>${qs.list.length?`<div class="tw"><table class="list"><thead><tr><th>客户</th><th>保存时间</th><th>数据版本</th><th></th></tr></thead><tbody>${qs.list.map(x=>`<tr><td>${esc(x.target)}</td><td>${esc(x.created.replace('T',' ').slice(0,19))}</td><td>${x.version}</td><td>${btn('查看',`data-viewquote="${x.id}"`)} <a class="btn" href="/api/v2/quotes/export?schema=v3&id=${x.id}" download>再次导出</a></td></tr>`).join('')}</tbody></table></div>`:'<p class="hint">还没有保存过报价。保存后在这里按客户查看、再次导出。</p>'}</section>`;
-}
-async function saveQuote(exportNow){if(!NumericInputs.validate($('#app')))return;if(qs.pending||qs.error||!qs.result)return;const result=qs.result;if(!result.target){toast('请填写报价客户');$('#qTarget').focus();return}
-  qs.pending=true;render();try{const d=await api('quotes',{schema:'v3',expectedVersion:result.version,request:result.request});qs.saved=d.id;qs.result=d.result;toast('报价已保存');await refreshQuotes();if(exportNow){const a=document.createElement('a');a.href='/api/v2/quotes/export?schema=v3&id='+d.id;a.download='报价.xlsx';a.click()}}catch(e){qs.error=e.message;toast(e.message)}finally{qs.pending=false;render()}}
-document.addEventListener('click',async e=>{const t=e.target.closest('button');if(!t||t.disabled)return;
-  if(t.id==='rangeQuote'){enterQuote(st.drawer.scope);return}
-  if(t.dataset.qmode){qs.mode=t.dataset.qmode;updateQuote();return}
-  if(t.id==='qReset'){NumericInputs.clear('quote.cell.');qs.overrides={};updateQuote();return}
-  if(t.id==='qAllFlows'){qs.flows=undefined;qs.overrides={};updateQuote();return}
-  if(t.id==='qNew'){qs.saved=null;qs.overrides={};updateQuote();return}
-  if(t.id==='qSave'||t.id==='qExport'){await saveQuote(t.id==='qExport');return}
-  if(t.id==='moreQ'){qs.all=!qs.all;render();return}
-  if(t.id==='qSelectAll'){qs.rows=new Set([...qs.result.rows,...(qs.result.remoteRows||[])].map(x=>x.flow));qs.cols=new Set([0,1,2,3,4,5,6]);render();return}
-  if(t.id==='qClear'){qs.rows.clear();qs.cols.clear();render();return}
-  if(t.id==='qApply'){if(!NumericInputs.validate($('#app')))return;const value=Number($('#qBulkValue').value),mode=$('#qBulkMode').value,selection=V3.quoteSelection(qs.result,qs.rows,qs.cols);if(!Number.isFinite(value)||(!qs.rows.size&&!qs.cols.size)){toast('先勾选流向或重量段，并填写调整数值');return}const over={...qs.overrides};for(const c of selection.cells){const v=mode==='set'?value:mode==='percent'?c.price*(1+value/100):c.price+value;if(v<0||v>1000000){toast('调整后报价须在 0–1000000 元之间');return}over[c.key]=Number(v.toFixed(8))}if(!selection.cells.length){toast('选中格没有可报价样本');return}qs.overrides=over;updateQuote();return}
-  if(t.dataset.viewquote){try{const d=await api('quotes?schema=v3&id='+t.dataset.viewquote);++qs.generation;clearTimeout(qt);qs.pending=false;qs.error=null;qs.saved=d.id;qs.result=d.result;Object.assign(qs,{includeAddon:false,subsidyMode:'target',...d.result.request,rows:new Set(),cols:new Set()});render();window.scrollTo({top:0})}catch(e){toast(e.message)}}
-});
-document.addEventListener('change',e=>{const t=e.target;
-  if(t.id==='qBulkMode'){qs.bulkMode=t.value;return}
-  if(t.dataset.qrow){t.checked?qs.rows.add(t.dataset.qrow):qs.rows.delete(t.dataset.qrow);render();return}
-  if(t.dataset.qcol!==undefined){t.checked?qs.cols.add(+t.dataset.qcol):qs.cols.delete(+t.dataset.qcol);render();return}
-  if(t.id==='qAddon'){qs.includeAddon=t.checked;updateQuote();return}
-  if(t.id==='qSub'){qs.subsidyMode=t.value==='__existing__'?'existing':'target';qs.subsidyType=t.value==='__existing__'?'':t.value;updateQuote();return}
-  const map={qTarget:'target',qBasis:'basis'};if(map[t.id]){qs[map[t.id]]=t.id==='qVal'?Number(t.value):t.value;if(t.id==='qTarget'||t.id==='qBasis')defaultQuoteSubsidy();updateQuote()}
-});
-
-// Text target drafts and numeric drafts have separate lifecycles.
-document.addEventListener('input',e=>{const t=e.target;if(t.id!=='qTarget'&&!t.dataset.number?.startsWith('quote.'))return;
- if(t.id==='qBulkValue')return;
- ++qs.generation;clearTimeout(qt);qs.pending=true;qs.saved=null;$('.quote-results')?.classList.add('pending');$('#qSave')?.setAttribute('disabled','');$('#qExport')?.setAttribute('disabled','');
- if(t.id==='qTarget'){qs.target=t.value;defaultQuoteSubsidy();qt=setTimeout(()=>updateQuote(),500)}
-});
-document.addEventListener('numericcommit',e=>{const t=e.target;if(t.id==='qBulkValue'){qs.bulkValue=e.detail;return}if(t.id==='qVal')qs.value=e.detail;else if(t.dataset.q)qs.overrides[t.dataset.q]=e.detail;else return;updateQuote()});
 
 ;
 // v34-settings.js
@@ -840,8 +753,23 @@ async function pfLoad(){const g=++PF.seq;PF.loading=true;PF.error=null;render();
   try{if(!PF.params)PF.params=await api('profit/params');
     if(!PF.status){PF.status=await api('profit/status');if(!PF.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');pfDefaultPreset()}
     const d=await api('profit/customers',{from:PF.from,to:PF.to,biz:PF.biz});if(g!==PF.seq)return;
-    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix()}
+    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix();pfLoadPolicy()}
   catch(e){if(g!==PF.seq)return;PF.loading=false;PF.error=e.message;render()}}
+async function pfLoadPolicy(){if(PF.policy)return;try{PF.policy=await api('policy/status');pfRefresh()}catch(e){PF.policy={error:e.message}}}
+// 政策进度：普惠档位、按基数奖罚、闲置费指标、到期与变化提醒，以及新增一票的边际政策。
+function pfPolicy(){const s=PF.policy;if(!s)return '';
+  if(s.error)return `<section class="panel"><p class="hint">政策进度未读取：${esc(s.error)}</p></section>`;
+  if(!s.rules)return `<section class="panel"><div class="panel-head"><h2>政策进度</h2></div><p class="hint">尚未导入网点政策手册（在 232 上运行 scripts/policy_import.py 手册.xlsx）。</p></section>`;
+  const p=s.progress||{},m=s.marginal,lines=[];
+  if(p.puhui){const x=p.puhui;lines.push(`<li>普惠：${esc(x.day)} ${int(x.tickets)} 票，档位 ${esc(x.tier)}，${f3(x.rate)} 元/票${x.gap?`；再多 ${int(x.gap)} 票升档（${f3(x.nextRate)}）`:''}</li>`)}
+  for(const b of p.bases||[])lines.push(`<li>${esc(b.seg)}：本月 ${int(b.mtd)} 票，进度基数 ${int(b.mtdBase)}（月基数 ${int(b.monthBase)}），已得 <b>${signed(b.value)}</b> 元，预计全月 ${signed(b.projected)} 元</li>`);
+  for(const i of p.idle||[])lines.push(i.shortfall>0?`<li class="up">⚠ 闲置费：指标 ${int(i.target)}，按日均 ${int(i.avgDaily)} 预计差 ${int(i.shortfall)} 票，罚约 <b>${int(i.penalty)}</b> 元${i.needDaily?`；剩余每天需 ${int(i.needDaily)} 票`:''}</li>`:`<li class="down">闲置费：预计达标（指标 ${int(i.target)}）</li>`);
+  for(const e of p.ending||[])lines.push(`<li class="up">⚠ ${esc(e.end)} 到期 ${e.names.length} 项政策：${esc(e.names.join('、'))}，请提前续办</li>`);
+  for(const a of s.alerts||[])lines.push(`<li class="up">⚠ ${esc(a.day)} ${esc(a.text)}</li>`);
+  const mt=m?`<table class="list"><thead><tr><th>新增一票（重量 ≤）</th><th>政策合计</th><th>构成</th></tr></thead><tbody>${m.bands.map(b=>`<tr><td class="num">${b.w} kg</td><td class="num">${f3(b.total)}</td><td class="hint">${b.parts.map(x=>`${esc(x.name.replace(/^26年|政策$/g,''))} ${signed(x.amount)}`).join('；')}</td></tr>`).join('')}</tbody></table>
+   <p class="hint">按 ${int(m.dailyTickets)} 票/天的普惠档位；正数为补贴，不含一客一价（需申请）。${m.idleExtra?`本月闲置费未达标时，新增一票还可少罚 ${f3(m.idleExtra)} 元。`:''}</p>`:'';
+  return `<section class="panel pf-policy"><div class="panel-head"><h2>政策进度 · ${esc(p.month||'')}</h2><span class="hint">截至 ${esc(p.asOf||'')} · ${esc(p.basis||'')} · 手册 ${esc(s.rules.source||'')}（${esc(String(s.rules.imported||'').slice(0,10))} 导入）</span></div>
+   <ul class="pf-pl">${lines.join('')||'<li class="hint">暂无</li>'}</ul>${mt}</section>`}
 async function pfLoadMatrix(){const g=++PF.mxSeq;PF.mxLoading=true;
   const req={from:PF.from,to:PF.to,biz:PF.biz,edges:pfCuts(PF.edges).filter(x=>x>0)};if(PF.sel)req.l1=PF.sel;else if(PF.type)req.t=PF.type;
   try{const m=await api('profit/matrix',req);if(g!==PF.mxSeq)return;PF.mx={...m,rows:m.rows.map(r=>Object.fromEntries(m.cols.map((c,i)=>[c,r[i]])))}}
@@ -861,7 +789,7 @@ function pfBodyHtml(){
   const days=PF.data.days||1,all=pfCalc(list.reduce(pfAdd,{}));
   const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{key:r.l1,t:r.t};pfAdd(a,r);L1.set(r.l1,a)}
   const cust=[...L1.values()].map(a=>({...pfCalc(a),key:a.key,t:a.t,day:a.n/days}));
-  return pfNotes(all)+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
+  return pfNotes(all)+pfPolicy()+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
 }
 // 只重画结果区：筛选栏（含正在输入的搜索框）保持不动，避免打断中文输入法。
 function pfRefresh(){const b=document.getElementById('pfBody');if(!b||!PF.data){render();return}
@@ -1045,7 +973,7 @@ document.addEventListener('change',e=>{if(st.page!=='profit')return;const t=e.ta
 // 客户报价：系统报价逐票核对实收、识别实际调价日并分时段、无对应系统报价的时段从实收反推；按分区 × 重量段测算成本与利润。
 const CQ={status:null,from:null,to:null,preset:null,biz:'own',check:null,loading:false,error:null,q:'',sort:'n',desc:true,filter:'all',
   sel:null,cust:null,custLoading:false,period:0,costs:null,typeCosts:null,refCosts:null,policy:'own',ref:'',manual:-1,markMode:'profit',markVal:.2,round:.1,edits:{},seq:0,
-  target:'self',newName:'',newDaily:1000,mix:'ref',allCosts:null,drafts:null,draftTitle:''};
+  target:'self',newName:'',newDaily:1000,mix:'ref',allCosts:null,drafts:null,draftTitle:'',mode:'check'};
 const cqRate=(ok,n)=>n?ok/n:0;
 function cqPreset(kind){const to=pfDay(CQ.status.to),from0=pfDay(CQ.status.from);let a,b;
   if(kind==='month'){a=new Date(Date.UTC(to.getUTCFullYear(),to.getUTCMonth(),1));b=to}
@@ -1193,8 +1121,11 @@ function renderCQuote(){
   if(!CQ.status&&!CQ.loading&&!CQ.error){cqLoad();return}
   const head=cqScope();
   if(CQ.error){$('#app').innerHTML=head+`<section class="panel" role="alert"><h2>报价核对未完成</h2><p>${esc(CQ.error)}</p>${btn('重新读取','data-cqreload')}</section>`;return}
-  if(!CQ.check){$('#app').innerHTML=head+'<section class="panel"><p class="hint" role="status">正在核对系统报价…</p></section>';return}
-  $('#app').innerHTML=head+cqSummary(CQ.check.rows)+(CQ.sel?'':cqDraftList((CQ.drafts||[]).slice(0,20),'最近的报价草稿'))+cqList()+(CQ.sel?cqDetail():'');
+  const modes=`<section class="panel cq-mode"><div class="seg">${[['check','老客户：报价核对与调价'],['new','新客户：极简测算']].map(([k,v])=>`<button data-cqmode="${k}" aria-pressed="${CQ.mode===k}">${v}</button>`).join('')}</div>
+   <span class="hint">${CQ.mode==='new'?'不需要客户发货数据：用网点自己的流向 × 重量成本，选重量结构、填日均票数即可':'系统报价逐票核对实收、识别调价日、按分区 × 重量段测算'}</span></section>`;
+  if(CQ.mode==='new'){if(CQ.status&&JSON.stringify(nqReq())!==NQ.dataKey)setTimeout(nqLoad);$('#app').innerHTML=head+modes+`<section class="panel"><div class="panel-head"><h2>新客户极简测算</h2></div>${nqPanel()}</section>`;return}
+  if(!CQ.check){$('#app').innerHTML=head+modes+'<section class="panel"><p class="hint" role="status">正在核对系统报价…</p></section>';return}
+  $('#app').innerHTML=head+modes+cqSummary(CQ.check.rows)+(CQ.sel?'':cqDraftList((CQ.drafts||[]).slice(0,20),'最近的报价草稿'))+cqList()+(CQ.sel?cqDetail():'');
 }
 function cqExport(){const t=cqTable();if(!t)return;const e=cqEstimate(t),bands=cqBands(t),newOf=new Map((e?.rows||[]).map(r=>[r.key,r]));
   const rows=t.zones.map((z,zi)=>[z.name,z.provinces.join('、'),...bands.map(b=>{const r=newOf.get(zi+'|'+cqBandKey(b));const v=r?r.neu:cqPriceOf(z,b);return v==null?'':Math.round(v*100)/100}),
@@ -1203,8 +1134,9 @@ function cqExport(){const t=cqTable();if(!t)return;const e=cqEstimate(t),bands=c
 
 document.addEventListener('click',e=>{if(st.page!=='cquote')return;const tr=e.target.closest('[data-cqsel]');if(tr&&!e.target.closest('button')){cqOpen(tr.dataset.cqsel);return}
   const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
+  if(d.cqmode){CQ.mode=d.cqmode;render();return}
   if(d.cqdate){if(d.cqdate==='custom'){CQ.preset='custom';render();return}cqPreset(d.cqdate);cqLoad();return}
-  if(d.cqbiz){CQ.biz=d.cqbiz;CQ.typeCosts=CQ.refCosts=null;cqLoad();return}
+  if(d.cqbiz){CQ.biz=d.cqbiz;CQ.typeCosts=CQ.refCosts=null;NQ.dataKey='';NQ.data=null;cqLoad();return}
   if(d.cqsort){CQ.desc=CQ.sort===d.cqsort?!CQ.desc:true;CQ.sort=d.cqsort;render();return}
   if(d.cqfilter){CQ.filter=d.cqfilter;render();return}
   if(d.cqperiod!==undefined){CQ.period=+d.cqperiod;CQ.edits={};for(const x of [CQ.costs,CQ.typeCosts,CQ.refCosts,CQ.allCosts])if(x)x.cells=null;render();return}
@@ -1239,3 +1171,100 @@ document.addEventListener('compositionend',e=>{if(st.page==='cquote'&&e.target.i
 // 从利润页带着日期与件范围跳到某客户的报价
 async function cqFromProfit(l1){st.page='cquote';CQ.status=CQ.status||PF.status;CQ.from=PF.from;CQ.to=PF.to;CQ.biz=PF.biz==='all'?'own':PF.biz;CQ.preset='custom';CQ.sel=null;CQ.q='';
   window.scrollTo(0,0);await cqLoad();await cqOpen(l1)}
+
+;
+// v34-newquote.js
+'use strict';
+// 新客户极简测算：不需要客户的发货数据。成本用网点自己的「省 × 0.1kg」单票成本（总部结算重量），
+// 政策按新增一票的边际值（政策手册规则），重量结构由用户选：网点整体 / 均重相近的客户 / 像某个老客户，再按重量段微调占比。
+const NQ={src:'site',near:.8,like:'',daily:1000,name:'',product:'',split:true,excl:new Set(['五区']),policy:'marginal',idle:false,
+  markMode:'profit',markVal:.2,round:.1,shares:null,edits:{},data:null,dataKey:'',loading:false,error:null};
+const NQ_BANDS=[[0,.5],[.5,1],[1,1.2],[1.2,1.5],[1.5,2],[2,3],[3,5],[5,999]];
+const nqBandLabel=([lo,hi])=>hi>=999?`${lo}kg 以上`:`${lo}–${hi}kg`;
+const nqBandOf=w=>NQ_BANDS.findIndex(([lo,hi])=>w>(lo===0?-1:lo)&&w<=hi);
+function nqZones(){const zs=visibleZones().filter(z=>z.provinces.length).map(z=>({name:z.name,provinces:z.provinces.map(short)}));
+  if(!NQ.split)return zs;const bs=['北京','上海'];
+  return [...zs.map(z=>({...z,provinces:z.provinces.filter(p=>!bs.includes(p))})).filter(z=>z.provinces.length),{name:'北京、上海',provinces:bs}]}
+function nqReq(){const base={from:CQ.from,to:CQ.to,biz:CQ.biz};
+  return NQ.src==='near'?{...base,near:+NQ.near}:NQ.src==='like'&&NQ.like?{...base,l1:NQ.like}:{...base,all:true}}
+async function nqLoad(){const req=nqReq(),key=JSON.stringify(req);if(NQ.dataKey===key&&(NQ.data||NQ.loading))return;
+  NQ.dataKey=key;NQ.loading=true;NQ.error=null;NQ.shares=null;render();
+  try{const[d]=await Promise.all([api('cquote/costs',req),PF.policy?null:pfLoadPolicy()]);if(NQ.dataKey!==key)return;NQ.data=d;NQ.loading=false;render()}
+  catch(e){if(NQ.dataKey===key){NQ.loading=false;NQ.error=e.message;render()}}}
+// 新增一票的政策（正数为补贴）：取政策手册的边际值；没有导入手册或选「网点平均」时用该格实际平均值
+function nqPolicy(hw,a){const m=PF.policy?.marginal;
+  if(NQ.policy==='marginal'&&m){const b=m.bands.find(x=>hw<=x.w)||m.bands[m.bands.length-1];return b.total+(NQ.idle?m.idleExtra||0:0)}
+  return a.n?-a.pol/a.n:0}
+function nqCalc(){const d=NQ.data;if(!d)return null;const idx=k=>d.cols.indexOf(k),zones=nqZones(),zoneOf=new Map();
+  zones.forEach((z,i)=>z.provinces.forEach(p=>zoneOf.set(p,i)));
+  const cells=new Map(),band=NQ_BANDS.map(()=>0);let total=0;
+  for(const r of d.rows){const prov=r[idx('prov')],hw=r[idx('hw')],zi=zoneOf.get(prov),bi=nqBandOf(hw);if(zi===undefined||bi<0||NQ.excl.has(zones[zi].name))continue;
+    const a={n:r[idx('n')],base:r[idx('base')],bb:r[idx('bb')],zc:r[idx('zc')],pol:r[idx('pol')]};if(!a.n)continue;
+    const sys=(a.base+a.bb+a.zc)/a.n,pol=nqPolicy(hw,a),k=zi+'|'+bi,c=cells.get(k)||{zi,bi,n:0,cost:0,sys:0,pol:0};
+    c.n+=a.n;c.sys+=sys*a.n;c.pol+=pol*a.n;cells.set(k,c);band[bi]+=a.n;total+=a.n}
+  if(!total)return {rows:[],bands:band,total:0};
+  const src=band.map(x=>x/total),want=NQ.shares?NQ.shares.map(x=>(+x||0)/100):src,sum=want.reduce((s,x)=>s+x,0)||1;
+  const month=(+NQ.daily||0)*30,op=d.op||0,pub=d.pub||0,rows=[];
+  for(const c of cells.values()){const bandShare=want[c.bi]/sum,share=band[c.bi]?c.n/band[c.bi]*bandShare:0;if(!share)continue;
+    const cost=c.sys/c.n-c.pol/c.n+op+pub,key=c.zi+'|'+c.bi,sug=nqSuggest(cost),e=NQ.edits[key],price=e!=null&&e!==''?+e:sug;
+    rows.push({key,zi:c.zi,bi:c.bi,zone:zones[c.zi].name,provs:zones[c.zi].provinces,band:nqBandLabel(NQ_BANDS[c.bi]),share,n:share*month,
+      sys:c.sys/c.n,pol:c.pol/c.n,cost,sug,price,edited:e!=null&&e!==''})}
+  rows.sort((x,y)=>x.zi-y.zi||x.bi-y.bi);
+  const tot=rows.reduce((s,r)=>({n:s.n+r.n,profit:s.profit+(r.price-r.cost)*r.n,inc:s.inc+r.price*r.n,cost:s.cost+r.cost*r.n}),{n:0,profit:0,inc:0,cost:0});
+  return {rows,tot,src,want:want.map(x=>x/sum),zones,op,pub,month}}
+function nqSuggest(cost){const v=NQ.markMode==='profit'?cost+(+NQ.markVal||0):cost*(1+(+NQ.markVal||0)/100);const r=+NQ.round||.01;return Math.ceil(v/r-1e-9)*r}
+function nqPanel(){
+  const others=(CQ.check?.rows||[]).filter(r=>r.l1).sort((a,b)=>b.n-a.n).slice(0,200),zones=nqZones(),m=PF.policy?.marginal;
+  const ctl=`<div class="scope cq-ctl">
+   <div class="field"><span class="lab">客户名称</span><input class="pf-in" id="nqName" value="${esc(NQ.name)}" placeholder="用于报价单" style="width:150px"></div>
+   <div class="field"><span class="lab">产品（备注）</span><input class="pf-in" id="nqProduct" value="${esc(NQ.product)}" placeholder="如 女装、童鞋" style="width:130px"></div>
+   <div class="field"><span class="lab">预计日均票数</span><input class="pf-in pf-num" id="nqDaily" type="number" min="1" step="100" value="${NQ.daily}" style="width:100px"></div>
+   <div class="field"><span class="lab">重量结构参考</span><div class="seg">${[['site','网点整体'],['near','均重相近的客户'],['like','像某个老客户']].map(([k,v])=>`<button data-nqsrc="${k}" aria-pressed="${NQ.src===k}">${v}</button>`).join('')}</div>
+    ${NQ.src==='near'?`<label class="hint">均重 <input class="pf-in pf-num" id="nqNear" type="number" step="0.05" min="0.1" value="${NQ.near}" style="width:70px"> kg</label>`:''}
+    ${NQ.src==='like'?`<select id="nqLike" class="btn">${opt('',!NQ.like,'选择老客户')}${others.map(r=>opt(r.l1,NQ.like===r.l1,r.l1)).join('')}</select>`:''}</div></div>
+   <div class="scope cq-ctl"><div class="field"><span class="lab">不包的区（点选）</span><div class="seg">${zones.map(z=>`<button data-nqzone="${esc(z.name)}" aria-pressed="${!NQ.excl.has(z.name)}" title="${esc(z.provinces.join('、'))}">${esc(z.name)}</button>`).join('')}</div>
+     <label class="hint"><input type="checkbox" id="nqSplit" ${NQ.split?'checked':''}> 北京、上海单独报价</label></div>
+   <div class="field"><span class="lab">政策口径</span><div class="seg"><button data-nqpol="marginal" aria-pressed="${NQ.policy==='marginal'}" ${m?'':'disabled title="尚未导入政策手册"'}>新增件边际值</button><button data-nqpol="avg" aria-pressed="${NQ.policy==='avg'}">网点实际平均</button></div>
+     ${m&&NQ.policy==='marginal'&&m.idleExtra?`<label class="hint"><input type="checkbox" id="nqIdle" ${NQ.idle?'checked':''}> 计入闲置费少罚 ${f3(m.idleExtra)} 元/票</label>`:''}</div>
+   <div class="field"><span class="lab">目标利润</span><div class="seg"><button data-nqmark="profit" aria-pressed="${NQ.markMode==='profit'}">每票加</button><button data-nqmark="pct" aria-pressed="${NQ.markMode==='pct'}">成本加成</button></div>
+     <input class="pf-in pf-num" id="nqMark" type="number" step="0.01" value="${NQ.markVal}" style="width:80px"> ${NQ.markMode==='profit'?'元/票':'%'}</div>
+   <div class="field"><span class="lab">建议价取整</span><select id="nqRound" class="btn">${[[.01,'0.01 元'],[.05,'0.05 元'],[.1,'0.1 元']].map(([v,l])=>opt(v,+NQ.round===v,l)).join('')}</select></div>
+   <div class="field act-field">${btn('清除改价','data-nqclear')}${btn('导出报价单','data-nqexport')}</div></div>`;
+  if(NQ.error)return ctl+`<p class="hint" role="alert">${esc(NQ.error)}</p>`;
+  const e=nqCalc();if(NQ.loading||!e)return ctl+'<p class="hint" role="status">正在读取网点成本…</p>';
+  const shareRow=`<div class="tw"><table class="list"><thead><tr><th>重量段</th>${NQ_BANDS.map(b=>`<th>${nqBandLabel(b)}</th>`).join('')}<th></th></tr></thead><tbody>
+   <tr><td>参考占比</td>${e.src.map(x=>`<td class="num hint">${pct(x)}</td>`).join('')}<td></td></tr>
+   <tr><td>本客户占比 %</td>${e.want.map((x,i)=>`<td><input class="pf-in pf-num nq-share" data-nqi="${i}" type="number" min="0" step="1" value="${Math.round(x*1000)/10}" style="width:64px"></td>`).join('')}<td>${btn('恢复参考','data-nqreset')}</td></tr></tbody></table></div>
+   <p class="hint">重量结构${NQ.src==='near'?`取均重 ${NQ.near}kg 左右的 ${NQ.data.similar?.length||0} 个客户${NQ.data.similar?.length?'（'+esc(NQ.data.similar.slice(0,6).join('、'))+(NQ.data.similar.length>6?' 等':'')+'）':''}`:NQ.src==='like'&&NQ.like?`取 ${esc(NQ.like)}`:'取网点整体'}；段内 0.1kg 分布和流向沿用参考，改占比后按比例缩放。</p>`;
+  const per=v=>f3(v);
+  const grid=`<div class="tw pf-scroll"><table class="list"><thead><tr><th>分区</th><th>重量段</th><th>占比</th><th>月票数</th><th>系统成本</th><th>政策（补贴）</th><th>成本底线</th><th>建议价</th><th>报价</th><th>单票利润</th><th>月利润</th></tr></thead><tbody>
+   ${e.rows.map(r=>`<tr><td title="${esc(r.provs.join('、'))}">${esc(r.zone)}</td><td>${esc(r.band)}</td><td class="num">${pct(r.share)}</td><td class="num">${int(r.n)}</td><td class="num">${per(r.sys)}</td><td class="num">${per(r.pol)}</td><td class="num">${per(r.cost)}</td><td class="num">${per(r.sug)}</td>
+    <td><input class="pf-in pf-num nq-edit ${r.edited?'cq-edited':''}" data-nqkey="${r.key}" type="number" step="0.01" value="${r.edited?NQ.edits[r.key]:''}" placeholder="${f3(r.sug)}" style="width:80px"></td>
+    <td class="num ${r.price-r.cost<0?'up':''}">${f3(r.price-r.cost)}</td><td class="num ${r.price-r.cost<0?'up':''}">${int((r.price-r.cost)*r.n)}</td></tr>`).join('')}
+   <tr class="pf-sum"><td colspan="3">合计</td><td class="num">${int(e.tot.n)}</td><td colspan="2"></td><td class="num">${e.tot.n?f3(e.tot.cost/e.tot.n):''}</td><td></td><td class="num">${e.tot.n?f3(e.tot.inc/e.tot.n):''}</td><td class="num">${e.tot.n?f3(e.tot.profit/e.tot.n):''}</td><td class="num ${e.tot.profit<0?'up':''}">${int(e.tot.profit)}</td></tr></tbody></table></div>`;
+  return ctl+shareRow+`<p class="hint">成本底线 = 网点同格（省 × 0.1kg，总部结算重量）的出港实扣 + 面单成本 + 包月费 − 政策 + 线下操作成本 ${f3(e.op)} + 公共成本 ${f3(e.pub)} 元/票；
+   政策取${NQ.policy==='marginal'&&m?`新增一票的边际值（按 ${int(m.dailyTickets)} 票/天的普惠档位，不含一客一价）`:'网点同格实际平均值（含大客户一客一价，会偏乐观）'}。报价留空即按建议价。按 ${int(NQ.daily)} 票/天 × 30 天，月利润约 <b>${int(e.tot.profit)}</b> 元。</p>`+grid}
+function nqExport(){const e=nqCalc();if(!e?.rows.length)return;const zs=[...new Set(e.rows.map(r=>r.zi))],bs=[...new Set(e.rows.map(r=>r.bi))].sort((a,b)=>a-b),by=new Map(e.rows.map(r=>[r.key,r]));
+  const rows=zs.map(zi=>[e.zones[zi].name,e.zones[zi].provinces.join('、'),...bs.map(bi=>{const r=by.get(zi+'|'+bi);return r?Math.round(r.price*100)/100:''})]);
+  pfDownload([{name:'报价单',headers:['分区','省份',...bs.map(i=>nqBandLabel(NQ_BANDS[i]))],rows},{name:'说明',headers:['项目','内容'],rows:[['客户',NQ.name||'新客户'],['产品',NQ.product||''],['重量','以总部结算重量为准，左开右闭'],['不包区域',[...NQ.excl].join('、')||'无'],['生成时间',new Date().toLocaleString('zh-CN')]]}],`报价单_${NQ.name||'新客户'}.xlsx`)}
+
+document.addEventListener('click',e=>{if(st.page!=='cquote'||CQ.mode!=='new')return;const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
+  if(d.nqsrc){NQ.src=d.nqsrc;NQ.edits={};if(NQ.src!=='like'||NQ.like)nqLoad();else render();return}
+  if(d.nqzone){NQ.excl.has(d.nqzone)?NQ.excl.delete(d.nqzone):NQ.excl.add(d.nqzone);render();return}
+  if(d.nqpol){NQ.policy=d.nqpol;render();return}
+  if(d.nqmark){NQ.markMode=d.nqmark;render();return}
+  if(t.hasAttribute('data-nqreset')){NQ.shares=null;render();return}
+  if(t.hasAttribute('data-nqclear')){NQ.edits={};render();return}
+  if(t.hasAttribute('data-nqexport')){nqExport();return}});
+document.addEventListener('change',e=>{if(st.page!=='cquote'||CQ.mode!=='new')return;const t=e.target;
+  if(t.classList.contains('nq-share')){const cur=nqCalc();NQ.shares=(NQ.shares||cur.want.map(x=>Math.round(x*1000)/10)).slice();NQ.shares[+t.dataset.nqi]=Math.max(0,+t.value||0);render();return}
+  if(t.classList.contains('nq-edit')){NQ.edits[t.dataset.nqkey]=t.value;render();return}
+  if(t.id==='nqDaily'){NQ.daily=Math.max(1,+t.value||1);render();return}
+  if(t.id==='nqName'){NQ.name=t.value.trim();return}
+  if(t.id==='nqProduct'){NQ.product=t.value.trim();return}
+  if(t.id==='nqNear'){NQ.near=Math.max(.1,+t.value||.8);nqLoad();return}
+  if(t.id==='nqLike'){NQ.like=t.value;NQ.edits={};if(NQ.like)nqLoad();return}
+  if(t.id==='nqSplit'){NQ.split=t.checked;NQ.edits={};render();return}
+  if(t.id==='nqIdle'){NQ.idle=t.checked;render();return}
+  if(t.id==='nqMark'){NQ.markVal=+t.value||0;render();return}
+  if(t.id==='nqRound'){NQ.round=+t.value;render();return}});

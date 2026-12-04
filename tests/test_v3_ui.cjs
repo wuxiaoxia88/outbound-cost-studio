@@ -50,18 +50,6 @@ test('comparison chart uses combined customer volume for 99.5 percent cutoff',()
  const svg=vm.runInContext("overlayChart([{name:'A',d:ds,t:{n:10000}},{name:'B',d:dt,t:{n:10}}])",ctx);assert.ok(!svg.includes('6.0'));assert.ok(svg.includes('2.0'));
 });
 
-test('quote subsidy default requires the same single customer and own basis',()=>{
- assert.equal(V.ownQuoteCustomer(['甲'],'甲','selection'),true);
- for(const [cs,target,basis] of [[['甲'],'乙','selection'],[['甲','乙'],'甲','selection'],['all','甲','selection'],[['甲'],'甲','network']])assert.equal(V.ownQuoteCustomer(cs,target,basis),false);
-});
-test('quote bulk selection covers row-only, column-only, intersection and hidden flows',()=>{
- const result={bands:[{},{}],rows:[{flow:'A',cells:[{key:'A0',price:2},{key:'A1',price:null}]},{flow:'B',cells:[{key:'B0',price:3},{key:'B1',price:4}]}]};
- const keys=(rows,cols)=>V.quoteSelection(result,new Set(rows),new Set(cols));
- assert.deepEqual(keys([],[]).cells,[]);
- assert.deepEqual(keys(['A'],[]).cells.map(x=>x.key),['A0']);assert.equal(keys(['A'],[]).cols,2);
- assert.deepEqual(keys([],[0]).cells.map(x=>x.key),['A0','B0']);assert.equal(keys([],[0]).rows,2);
- assert.deepEqual(keys(['B'],[1]).cells.map(x=>x.key),['B1']);
-});
 
 test('cost curves break at absent or undersampled intermediate weights',()=>{
  const ctx=vm.createContext({...V,st:{unit:'share'},S:{steps:[]},isAll:()=>false,bandOf:()=>-1,colorOf:()=> 'red'});
@@ -104,8 +92,3 @@ test('仍运行v3.2的服务不能被新静态页面误标为业务日',()=>{
  assert.equal(V.dateLabel('send',true),'寄件');
 });
 
-test('bulk quote selection includes separately quoted remote rows',()=>{
- const r={bands:[{}],rows:[{flow:'浙江',cells:[{key:'a',price:2}]}],remoteRows:[{flow:'新疆',cells:[{key:'b',price:9}]}]};
- assert.deepEqual(V.quoteSelection(r,new Set(['新疆']),new Set()).cells.map(x=>x.key),['b']);
- assert.deepEqual(V.quoteSelection(r,new Set(),new Set([0])).cells.map(x=>x.key),['a','b']);
-});

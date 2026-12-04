@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import analytics, analysis, quotation, imports, responses, profit, quotes as cquotes
+from . import analytics, analysis, imports, responses, profit, policy, quotes as cquotes
 from .store import Warehouse
 
 _warehouse = None
@@ -33,7 +33,7 @@ def _handle(h, method, data_dir):
     route = u.path[len('/api/v2/'):]
     try:
         h.safe()
-        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','quotes','quotes/export','profit/status','profit/params','cquote/status','cquote/drafts'}, 'POST': {'profit/customers','profit/matrix','profit/refresh','profit/params','profit/export','cquote/check','cquote/customer','cquote/costs','cquote/drafts','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','quote/preview','quotes','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
+        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','profit/status','profit/params','policy/status','cquote/status','cquote/drafts'}, 'POST': {'profit/customers','profit/matrix','profit/refresh','profit/params','profit/export','cquote/check','cquote/customer','cquote/costs','cquote/drafts','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
         if route not in allowed.get(method,set()):
             return h.reply({'error': '未找到'},404) or True
         wh = warehouse(data_dir)
@@ -54,6 +54,8 @@ def _handle(h, method, data_dir):
                 return h.reply(profit.status(wh)) or True
             if route == 'profit/params':
                 return h.reply(profit.params(wh)) or True
+            if route == 'policy/status':
+                return h.reply(policy.status(wh)) or True
             if route == 'cquote/drafts':
                 return h.reply(cquotes.drafts(wh)) or True
             if route == 'cquote/status':
@@ -62,11 +64,6 @@ def _handle(h, method, data_dir):
                                 'objects': len({o for q in cat.get('quotes') or [] for o in q['objects']})}) or True
             if route == 'batches':
                 return h.reply(imports.listing(wh)) or True
-            if route == 'quotes' and q.get('schema')=='v3':
-                return h.reply(quotation.read(wh,q['id']) if q.get('id') else quotation.listing(wh)) or True
-            if route == 'quotes/export' and q.get('schema')=='v3':
-                from server import multi_workbook
-                return h.reply(multi_workbook(quotation.export(wh,q['id'])),typ='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',filename='customer-quote.xlsx') or True
             return h.reply({'error': '未找到'}, 404) or True
         size = int(h.headers.get('Content-Length', '0'))
         if route == 'import':
@@ -106,8 +103,6 @@ def _handle(h, method, data_dir):
         if route=='batches/finish':return h.reply(imports.finish(wh,req)) or True
         if route=='batches/reconcile':return h.reply(imports.reconcile(wh,req)) or True
         if route=='batches/undo':return h.reply(imports.undo(wh,req)) or True
-        if route in ('quote/preview','quotes') and req.get('schema')=='v3':
-            return h.reply((quotation.preview if route=='quote/preview' else quotation.save)(wh,req)) or True
         if route=='analysis':return h.reply(responses.service(wh).get('analysis',req)) or True
         if route=='analysis/details':return h.reply(responses.details(wh,req)) or True
         if route=='analysis/breakdown':

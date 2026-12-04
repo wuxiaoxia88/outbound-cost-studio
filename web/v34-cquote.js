@@ -2,7 +2,7 @@
 // 客户报价：系统报价逐票核对实收、识别实际调价日并分时段、无对应系统报价的时段从实收反推；按分区 × 重量段测算成本与利润。
 const CQ={status:null,from:null,to:null,preset:null,biz:'own',check:null,loading:false,error:null,q:'',sort:'n',desc:true,filter:'all',
   sel:null,cust:null,custLoading:false,period:0,costs:null,typeCosts:null,refCosts:null,policy:'own',ref:'',manual:-1,markMode:'profit',markVal:.2,round:.1,edits:{},seq:0,
-  target:'self',newName:'',newDaily:1000,mix:'ref',allCosts:null,drafts:null,draftTitle:''};
+  target:'self',newName:'',newDaily:1000,mix:'ref',allCosts:null,drafts:null,draftTitle:'',mode:'check'};
 const cqRate=(ok,n)=>n?ok/n:0;
 function cqPreset(kind){const to=pfDay(CQ.status.to),from0=pfDay(CQ.status.from);let a,b;
   if(kind==='month'){a=new Date(Date.UTC(to.getUTCFullYear(),to.getUTCMonth(),1));b=to}
@@ -150,8 +150,11 @@ function renderCQuote(){
   if(!CQ.status&&!CQ.loading&&!CQ.error){cqLoad();return}
   const head=cqScope();
   if(CQ.error){$('#app').innerHTML=head+`<section class="panel" role="alert"><h2>报价核对未完成</h2><p>${esc(CQ.error)}</p>${btn('重新读取','data-cqreload')}</section>`;return}
-  if(!CQ.check){$('#app').innerHTML=head+'<section class="panel"><p class="hint" role="status">正在核对系统报价…</p></section>';return}
-  $('#app').innerHTML=head+cqSummary(CQ.check.rows)+(CQ.sel?'':cqDraftList((CQ.drafts||[]).slice(0,20),'最近的报价草稿'))+cqList()+(CQ.sel?cqDetail():'');
+  const modes=`<section class="panel cq-mode"><div class="seg">${[['check','老客户：报价核对与调价'],['new','新客户：极简测算']].map(([k,v])=>`<button data-cqmode="${k}" aria-pressed="${CQ.mode===k}">${v}</button>`).join('')}</div>
+   <span class="hint">${CQ.mode==='new'?'不需要客户发货数据：用网点自己的流向 × 重量成本，选重量结构、填日均票数即可':'系统报价逐票核对实收、识别调价日、按分区 × 重量段测算'}</span></section>`;
+  if(CQ.mode==='new'){if(CQ.status&&JSON.stringify(nqReq())!==NQ.dataKey)setTimeout(nqLoad);$('#app').innerHTML=head+modes+`<section class="panel"><div class="panel-head"><h2>新客户极简测算</h2></div>${nqPanel()}</section>`;return}
+  if(!CQ.check){$('#app').innerHTML=head+modes+'<section class="panel"><p class="hint" role="status">正在核对系统报价…</p></section>';return}
+  $('#app').innerHTML=head+modes+cqSummary(CQ.check.rows)+(CQ.sel?'':cqDraftList((CQ.drafts||[]).slice(0,20),'最近的报价草稿'))+cqList()+(CQ.sel?cqDetail():'');
 }
 function cqExport(){const t=cqTable();if(!t)return;const e=cqEstimate(t),bands=cqBands(t),newOf=new Map((e?.rows||[]).map(r=>[r.key,r]));
   const rows=t.zones.map((z,zi)=>[z.name,z.provinces.join('、'),...bands.map(b=>{const r=newOf.get(zi+'|'+cqBandKey(b));const v=r?r.neu:cqPriceOf(z,b);return v==null?'':Math.round(v*100)/100}),
@@ -160,8 +163,9 @@ function cqExport(){const t=cqTable();if(!t)return;const e=cqEstimate(t),bands=c
 
 document.addEventListener('click',e=>{if(st.page!=='cquote')return;const tr=e.target.closest('[data-cqsel]');if(tr&&!e.target.closest('button')){cqOpen(tr.dataset.cqsel);return}
   const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
+  if(d.cqmode){CQ.mode=d.cqmode;render();return}
   if(d.cqdate){if(d.cqdate==='custom'){CQ.preset='custom';render();return}cqPreset(d.cqdate);cqLoad();return}
-  if(d.cqbiz){CQ.biz=d.cqbiz;CQ.typeCosts=CQ.refCosts=null;cqLoad();return}
+  if(d.cqbiz){CQ.biz=d.cqbiz;CQ.typeCosts=CQ.refCosts=null;NQ.dataKey='';NQ.data=null;cqLoad();return}
   if(d.cqsort){CQ.desc=CQ.sort===d.cqsort?!CQ.desc:true;CQ.sort=d.cqsort;render();return}
   if(d.cqfilter){CQ.filter=d.cqfilter;render();return}
   if(d.cqperiod!==undefined){CQ.period=+d.cqperiod;CQ.edits={};for(const x of [CQ.costs,CQ.typeCosts,CQ.refCosts,CQ.allCosts])if(x)x.cells=null;render();return}

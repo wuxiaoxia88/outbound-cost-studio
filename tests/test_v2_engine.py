@@ -194,7 +194,7 @@ class V2HTTPTest(unittest.TestCase):
         for path in ['/api/meta','/api/backup','/v2.js','/app.js','/archive/v1/engine.py']:
             with self.assertRaises(urllib.error.HTTPError) as e:urllib.request.urlopen(self.url+path)
             self.assertEqual(e.exception.code,404)
-        for route,req in [('quotes',{}),('quote/preview',{})]:
+        for route,req in [('quotes',{}),('quote/preview',{}),('quotes',{'schema':'v3'}),('quote/preview',{'schema':'v3'})]:   # 旧报价页已下线
             with self.assertRaises(urllib.error.HTTPError) as e:self.call(route,req)
             self.assertEqual(e.exception.code,404)
         self.assertFalse((self.data/'ledger.sqlite3').exists())
