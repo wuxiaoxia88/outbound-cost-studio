@@ -41,7 +41,10 @@ class DeployTests(unittest.TestCase):
     def test_changed_plist_waits_before_install_and_bootstrap(self):
         p=self.new/'deploy'/(d.LABEL+'.plist');p.write_bytes(plistlib.dumps({'Label':d.LABEL,'KeepAlive':False}))
         actions=[]
-        with patch.object(d,'command',side_effect=lambda *a:actions.append(a)),patch.object(d,'unload',side_effect=lambda *a:actions.append(('unloaded',*a))),patch.object(d,'wait_port_free'),patch.object(d,'online_backup',return_value=self.backup),patch.object(d,'wait_health',return_value={'ok':True}),contextlib.redirect_stdout(io.StringIO()):d.activate(self.base,self.data,self.new,self.plist,self.guard)
+        with patch.object(d,'can_install',return_value=False),patch.object(d,'command',side_effect=lambda *a:actions.append(a)),patch.object(d,'unload',side_effect=lambda *a:actions.append(('unloaded',*a))),patch.object(d,'online_backup',return_value=self.backup):
+            with self.assertRaisesRegex(RuntimeError,'需要输入密码'):d.activate(self.base,self.data,self.new,self.plist,self.guard)
+        self.assertFalse([x for x in actions if x[0]=='unloaded']); actions.clear()   # 免密发布遇到 plist 变化：卸载前就停止
+        with patch.object(d,'can_install',return_value=True),patch.object(d,'command',side_effect=lambda *a:actions.append(a)),patch.object(d,'unload',side_effect=lambda *a:actions.append(('unloaded',*a))),patch.object(d,'wait_port_free'),patch.object(d,'online_backup',return_value=self.backup),patch.object(d,'wait_health',return_value={'ok':True}),contextlib.redirect_stdout(io.StringIO()):d.activate(self.base,self.data,self.new,self.plist,self.guard)
         ix=actions.index(('unloaded',d.LABEL));self.assertEqual(actions[ix+1][2],'install');self.assertEqual(actions[ix+2][3],'bootstrap')
     def test_unload_waits_for_confirmed_missing_service(self):
         results=[Mock(returncode=0,stderr='',stdout='running'),Mock(returncode=113,stderr='Could not find service',stdout='')]

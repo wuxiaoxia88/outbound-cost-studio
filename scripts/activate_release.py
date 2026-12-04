@@ -105,11 +105,19 @@ def plist_changed(installed,candidate):
     return candidate.exists() and plistlib.loads(candidate.read_bytes())!=plistlib.loads(installed.read_bytes())
 
 
+def can_install(candidate,main_plist):
+    """sudo -l 只检查权限不执行：已缓存密码或有对应免密规则时返回 True。"""
+    return subprocess.run(['sudo','-n','-l','/usr/bin/install','-o','root','-g','wheel','-m','644',str(candidate),str(main_plist)],capture_output=True).returncode==0
+
+
 def activate(base,data,release,main_plist,guard_plist):
     current=base/'current';previous=current.resolve()
     command('sudo','-n','true')
     candidate=release/'deploy'/(LABEL+'.plist')
     changed=plist_changed(main_plist,candidate)
+    # 免密发布只授权重启/装卸本服务；服务定义变化需要安装 plist，必须先确认有权限，避免卸载后装不回去。
+    if changed and not can_install(candidate,main_plist):
+        raise RuntimeError('本次发布修改了服务定义（plist），需要输入密码：ssh -t 后先 sudo -v 再运行本脚本')
     old_plist=main_plist.read_bytes()
     backup=online_backup(data,release)
     (backup/'service.plist').write_bytes(old_plist)
