@@ -115,7 +115,7 @@ def refresh(wh, days=None, today=None):
 # 该账号该段不足 30 票时用全网点同段平均。最早明细之前的月份不计（没有依据）。
 POLICY_RECENT_DAYS = 14
 POLICY_MIN_N = 30
-POLICY_SCHEMA = 2            # 2 = 增加面单成本 buyBillFeeCost（pw_bb / pr_bb）
+POLICY_SCHEMA = 3            # 2 = 增加面单成本 buyBillFeeCost；3 = 增加包月费 zcByFee / zcByFeeFlow
 
 
 def policy_seg(w):
@@ -152,15 +152,18 @@ def build_policy(c, wh):
     recent = (dt.date.fromisoformat(last)-dt.timedelta(days=POLICY_RECENT_DAYS-1)).isoformat()
     t1, t2 = wb.with_name('waybill.parquet.tmp'), rt.with_name('rates.parquet.tmp')
     c.execute(f"""COPY (SELECT billCode AS pw_bill, CAST(max(billDate) AS DATE) AS pw_d, CAST(arg_max(coalesce(billFineFeePolicy,0), billDate) AS DOUBLE) AS pw_amt,
-             CAST(arg_max(coalesce(buyBillFeeCost,0), billDate) AS DOUBLE) AS pw_bb
+             CAST(arg_max(coalesce(buyBillFeeCost,0), billDate) AS DOUBLE) AS pw_bb,
+             CAST(arg_max(coalesce(zcByFee,0), billDate) AS DOUBLE) AS pw_zc, CAST(arg_max(coalesce(zcByFeeFlow,0), billDate) AS DOUBLE) AS pw_zf
       FROM read_parquet({src}) WHERE billCode IS NOT NULL GROUP BY 1 ORDER BY pw_d) TO {sql_str(t1)} (FORMAT PARQUET, COMPRESSION ZSTD)""")
     c.execute(f"""COPY (
       WITH p AS (SELECT CAST(billDate AS DATE) AS d, coalesce(wayBillCode,'') AS acc, {policy_seg('coalesce(settleWeight,0)')} AS seg,
-                        coalesce(billFineFeePolicy,0) AS a, coalesce(buyBillFeeCost,0) AS bb FROM read_parquet({src})),
-      k AS (SELECT substr(CAST(d AS VARCHAR),1,7) AS k, acc, seg, a, bb FROM p
-            UNION ALL SELECT 'recent', acc, seg, a, bb FROM p WHERE d >= DATE '{recent}')
-      SELECT k AS pr_k, acc AS pr_acc, seg AS pr_seg, count(*) AS pr_n, CAST(sum(a) AS DOUBLE) AS pr_amt, CAST(sum(bb) AS DOUBLE) AS pr_bb FROM k WHERE acc<>'' GROUP BY 1,2,3
-      UNION ALL SELECT k, '', seg, count(*), CAST(sum(a) AS DOUBLE), CAST(sum(bb) AS DOUBLE) FROM k GROUP BY 1,3) TO {sql_str(t2)} (FORMAT PARQUET, COMPRESSION ZSTD)""")
+                        coalesce(billFineFeePolicy,0) AS a, coalesce(buyBillFeeCost,0) AS bb,
+                        coalesce(zcByFee,0) AS zc, coalesce(zcByFeeFlow,0) AS zf FROM read_parquet({src})),
+      k AS (SELECT substr(CAST(d AS VARCHAR),1,7) AS k, acc, seg, a, bb, zc, zf FROM p
+            UNION ALL SELECT 'recent', acc, seg, a, bb, zc, zf FROM p WHERE d >= DATE '{recent}')
+      SELECT k AS pr_k, acc AS pr_acc, seg AS pr_seg, count(*) AS pr_n, CAST(sum(a) AS DOUBLE) AS pr_amt, CAST(sum(bb) AS DOUBLE) AS pr_bb,
+             CAST(sum(zc) AS DOUBLE) AS pr_zc, CAST(sum(zf) AS DOUBLE) AS pr_zf FROM k WHERE acc<>'' GROUP BY 1,2,3
+      UNION ALL SELECT k, '', seg, count(*), CAST(sum(a) AS DOUBLE), CAST(sum(bb) AS DOUBLE), CAST(sum(zc) AS DOUBLE), CAST(sum(zf) AS DOUBLE) FROM k GROUP BY 1,3) TO {sql_str(t2)} (FORMAT PARQUET, COMPRESSION ZSTD)""")
     os.replace(t1, wb); os.replace(t2, rt)
     tmp = meta.with_name('cost.json.tmp')
     tmp.write_text(json.dumps({'schema': POLICY_SCHEMA, 'first': first, 'last': last, 'recentFrom': recent, 'stamp': stamp, 'built': dt.datetime.now().isoformat(timespec='seconds')}))
@@ -170,19 +173,21 @@ def build_policy(c, wh):
 
 def policy_sql(pd, start=None, end=None):
     """成本分析 base_sql 的政策列（pol_amt 元/票，pol_src 1 实际 / 2 估算 / 0 无依据），接在 s0 之后。
+    zc_amt / zf_amt：包月费（按票数 / 按流向重量段分摊，总部两种口径），无依据为 NULL。
     face_amt：账单之外的面单成本 = 总部面单成本 − 账单面单加价（同一笔 0.1 只计一次，不为负）；无依据为 NULL，由模拟项按默认 0.95 补。
     start/end：分析期间；逐票明细按揽收日前后放宽 10 天读取（寄件、交件与揽收日可能差几天），减少关联量。"""
-    if not pd: return 'CAST(NULL AS DOUBLE) AS pol_amt, CAST(NULL AS DOUBLE) AS face_amt, 0 AS pol_src FROM s0'
+    if not pd: return 'CAST(NULL AS DOUBLE) AS pol_amt, CAST(NULL AS DOUBLE) AS face_amt, CAST(NULL AS DOUBLE) AS zc_amt, CAST(NULL AS DOUBLE) AS zf_amt, 0 AS pol_src FROM s0'
     cond = []
     if start: cond.append(f"pw_d >= DATE '{dt.date.fromisoformat(start)-dt.timedelta(days=10)}'")
     if end: cond.append(f"pw_d <= DATE '{dt.date.fromisoformat(end)+dt.timedelta(days=10)}'")
-    wb = f"(SELECT pw_bill, pw_amt, pw_bb FROM read_parquet({sql_str(pd['waybill'])})" + (' WHERE ' + ' AND '.join(cond) if cond else '') + ')'
+    wb = f"(SELECT pw_bill, pw_amt, pw_bb, pw_zc, pw_zf FROM read_parquet({sql_str(pd['waybill'])})" + (' WHERE ' + ' AND '.join(cond) if cond else '') + ')'
     d = 'coalesce(s0.send_day, s0.day)'
     key = f"CASE WHEN {d} > DATE '{pd['last']}' THEN 'recent' WHEN {d} >= DATE '{pd['first']}' THEN substr(CAST({d} AS VARCHAR),1,7) END"
     seg = policy_seg('coalesce(s0.weight,0)')
     est = f'coalesce(CASE WHEN ra.pr_n >= {POLICY_MIN_N} THEN ra.pr_amt/ra.pr_n END, rs.pr_amt/rs.pr_n)'
-    bb = 'coalesce(pw.pw_bb, CASE WHEN ra.pr_n >= %d THEN ra.pr_bb/ra.pr_n END, rs.pr_bb/rs.pr_n)' % POLICY_MIN_N
-    return (f'coalesce(pw.pw_amt, {est}) AS pol_amt, CASE WHEN {bb} IS NOT NULL THEN greatest({bb} - coalesce(s0.waybill_fee,0), 0) END AS face_amt, CASE WHEN pw.pw_amt IS NOT NULL THEN 1 WHEN {est} IS NOT NULL THEN 2 ELSE 0 END AS pol_src '
+    def pick(c): return f'coalesce(pw.pw_{c}, CASE WHEN ra.pr_n >= {POLICY_MIN_N} THEN ra.pr_{c}/ra.pr_n END, rs.pr_{c}/rs.pr_n)'
+    bb = pick('bb')
+    return (f'coalesce(pw.pw_amt, {est}) AS pol_amt, CASE WHEN {bb} IS NOT NULL THEN greatest({bb} - coalesce(s0.waybill_fee,0), 0) END AS face_amt, {pick('zc')} AS zc_amt, {pick('zf')} AS zf_amt, CASE WHEN pw.pw_amt IS NOT NULL THEN 1 WHEN {est} IS NOT NULL THEN 2 ELSE 0 END AS pol_src '
             f"FROM s0 LEFT JOIN {wb} pw ON pw.pw_bill = s0.waybill "
             f"LEFT JOIN read_parquet({sql_str(pd['rates'])}) ra ON ra.pr_k = {key} AND ra.pr_acc = coalesce(s0.account,'') AND ra.pr_seg = {seg} "
             f"LEFT JOIN read_parquet({sql_str(pd['rates'])}) rs ON rs.pr_k = {key} AND rs.pr_acc = '' AND rs.pr_seg = {seg}")

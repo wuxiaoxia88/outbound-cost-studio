@@ -1,5 +1,5 @@
 'use strict';
-const SIM_META=[['policy','面单政策（总部明细）','逐票套用总部盈亏明细里的面单政策（返利为负）；明细未到或没对上的运单，按同账号同重量段平均估算'],['facesheet','面单成本','总部面单成本（一般 1.05）减去账单里已收的面单加价 0.1，逐票补上账单之外的部分；只收 0.1 的面单不再加'],['subsidy','一客一价补贴','账单标记一客一价的运单，每票减'],['operation','操作成本','全部正常件每票加'],['management','管理成本','全部正常件每票加'],['puhui','新普惠返利','全部正常件每票减（按日均件量对应档位）'],['w115','1–1.5kg 补贴','1–1.5kg 每票减'],['w13','1–3kg 超基数补贴','超过基数的部分每票减，折算到全部 1–3kg'],['tongpiao','通票扣减','全部正常件每票加'],['heavy','重货考核','3kg 以上：不足基数每 kg 罚，超过基数按中转费单价奖励'],['idle','市场闲置费','件量低于指标时每差 1 票罚'],['custom','返利（手工）','手填的每票返利'],['service','售后客服成本','每单拦截 / 退改加'],['addon','退改附加成本摊入客户成本','把退改件账单、退件费、客服成本摊到客户每票']];
+const SIM_META=[['policy','面单政策（总部明细）','逐票套用总部盈亏明细里的面单政策（返利为负）；明细未到或没对上的运单，按同账号同重量段平均估算'],['facesheet','面单成本','总部面单成本（一般 1.05）减去账单里已收的面单加价 0.1，逐票补上账单之外的部分；只收 0.1 的面单不再加'],['monthly','包月费','总部明细里的包月费逐票计入（随日期变化）；分摊方式与利润页相同'],['subsidy','一客一价补贴','账单标记一客一价的运单，每票减'],['operation','操作成本','全部正常件每票加'],['management','管理成本','全部正常件每票加'],['puhui','新普惠返利','全部正常件每票减（按日均件量对应档位）'],['w115','1–1.5kg 补贴','1–1.5kg 每票减'],['w13','1–3kg 超基数补贴','超过基数的部分每票减，折算到全部 1–3kg'],['tongpiao','通票扣减','全部正常件每票加'],['heavy','重货考核','3kg 以上：不足基数每 kg 罚，超过基数按中转费单价奖励'],['idle','市场闲置费','件量低于指标时每差 1 票罚'],['custom','返利（手工）','手填的每票返利'],['service','售后客服成本','每单拦截 / 退改加'],['addon','退改附加成本摊入客户成本','把退改件账单、退件费、客服成本摊到客户每票']];
 // 面单政策生效时，这几项手工政策已含在总部明细里，开关保留但不重复计算（与后端 simulation.COVERED 一致）。
 const SIM_COVERED=['subsidy','puhui','w115','w13','tongpiao'];
 const simLive=()=>st.result?.simulation?.live;
@@ -29,6 +29,7 @@ function renderSimPanel(){
   heavy:`基数 ${num('heavy','base',100,90)} kg · 罚 ${num('heavy','rate',.1,56)} 元/kg · 奖励 ${num('heavy','share',.05,56)} × 中转费单价<br><span class="hint">本期 3kg 以上结算重量 ${fmt(K.w3)} kg → ${K.heavyAmount<0?'罚 '+fmt(-K.heavyAmount):'奖 '+fmt(K.heavyAmount)} 元</span>`,
   idle:`指标 ${num('idle','target',10000,110)} 票 · 每差 1 票 ${num('idle','v',.1,56)} 元<br><span class="hint">本期正常件 ${int(K.n)} 票</span>`,custom:`${num('custom','v',.01)} 元/票（减）`,
   policy:simPolicyText(sim),
+  monthly:`<span class="seg" style="display:inline-flex">${[[0,'按票数'],[1,'按流向重量段']].map(([v,l])=>`<button data-simflow="${v}" aria-pressed="${+sm.monthly.flow===v}">${l}</button>`).join('')}</span><br>有总部明细按实际，缺明细按同账号估算；早于明细的 ${num('monthly','v',.01)} 元/票`,
   facesheet:`有总部明细按实际，缺明细按同账号估算；早于明细的 ${num('facesheet','v',.01)} 元/票`,
   service:`${num('service','v',.1)} 元/单（本期 ${int(ret.rn)} 单退改）`,addon:`本客户 ${fmt(ret.total)} 元 ÷ ${int(t.n)} 票 = ${fmt(ret.per,3)} 元/票`};
  const live=sim.live||{},polLive=!!live.policy,noData=!sim.policy?.data;
@@ -40,6 +41,7 @@ function renderSimPanel(){
 function simulationChanged(){qs.context=null;qs.result=null;qs.saved=null;qs.overrides={};schedule('成本模拟');renderSim()}
 document.addEventListener('click',async e=>{const t=e.target.closest('button');if(!t||t.disabled)return;
  if(t.dataset.simk){st.sim[t.dataset.simk].on=!st.sim[t.dataset.simk].on;simulationChanged();return}
+ if(t.dataset.simflow!=null){st.sim.monthly.flow=+t.dataset.simflow;simulationChanged();return}
  if(t.dataset.simtier){st.sim.puhui.v=+t.dataset.simtier;simulationChanged();return}
  const action=t.dataset.sim;if(!action)return;
  if(action==='open'){closeDrawer(false);st.simOpen=true;renderSim();return}

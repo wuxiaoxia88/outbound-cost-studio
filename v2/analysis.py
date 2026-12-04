@@ -15,10 +15,10 @@ import time
 
 from . import rules, simulation, history, regions, weight_focus, profit
 
-FIELDS = ('n', 'w', 'fee', 'disp', 'tran', 'mf', 'system', 'subsidy', 'rebate', 'adj', 'subN', 'noBasis')
-# rebate = 逐票面单政策合计，adj = 账单之外的面单成本合计，noBasis = 没有总部明细依据的票数（面单成本按默认单价补）
+FIELDS = ('n', 'w', 'fee', 'disp', 'tran', 'mf', 'system', 'subsidy', 'rebate', 'adj', 'subN', 'noBasis', 'zc', 'zf')
+# rebate = 逐票面单政策合计，adj = 账单之外的面单成本合计，noBasis = 没有总部明细依据的票数（面单成本、包月费按默认单价补），zc / zf = 包月费（按票数 / 按流向重量段）
 SIZE = len(FIELDS)
-N, W, FEE, DISP, TRAN, MF, SYSTEM, SUB, REB, ADJ, SUBN, NOB = range(SIZE)
+N, W, FEE, DISP, TRAN, MF, SYSTEM, SUB, REB, ADJ, SUBN, NOB, ZC, ZF = range(SIZE)
 U05 = 'greatest(cast(ceil(coalesce(weight,0)*20-1e-9) AS INTEGER),1)'
 DEFAULTS = {'baseWidth': .5, 'mainShare': .4, 'secondaryShare': .1, 'tailShare': .02, 'minGroupN': 300, 'steps': None}
 REGION = {'华东': ['上海', '江苏省', '浙江省', '安徽省'], '华南': ['广东省', '福建省', '广西壮族自治区', '海南省'],
@@ -35,7 +35,7 @@ def zero():
 
 
 def add(a, b):
-    for i in range(min(SIZE, len(b))):           # 旧向量（无 noBasis 列）按 0 补
+    for i in range(min(SIZE, len(b))):           # 旧向量（无 noBasis 等新列）按 0 补
         a[i] += b[i]
     return a
 
@@ -123,7 +123,7 @@ def read_cubes(cur, s, level='province', customers=None, network_only=False):
     sql, args = base_sql(s)
     flow = "coalesce(province,'')" if level == 'province' else "coalesce(province,'')||'/'||coalesce(city,'')"
     cols = ('weight', 'actual', 'dispatch', 'transit', 'waybill_fee', 'fee', 'sub',
-            'pol_amt', 'face_amt', "CASE WHEN subsidy='一客一价' THEN 1 ELSE 0 END", 'CASE WHEN pol_src=0 THEN 1 ELSE 0 END')
+            'pol_amt', 'face_amt', "CASE WHEN subsidy='一客一价' THEN 1 ELSE 0 END", 'CASE WHEN pol_src=0 THEN 1 ELSE 0 END', 'zc_amt', 'zf_amt')
     customer_expr="''" if network_only else "coalesce(customer,'')"
     where=''
     if customers is not None:

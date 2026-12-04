@@ -5,7 +5,7 @@ import math
 from . import rules
 
 DEFAULT = {
-    'policy': {'on':True}, 'facesheet': {'on':True,'v':.95},
+    'policy': {'on':True}, 'facesheet': {'on':True,'v':.95}, 'monthly': {'on':True,'flow':0,'v':.08},
     'subsidy': {'on':False,'v':.2}, 'operation': {'on':False,'v':.35},
     'management': {'on':False,'v':0}, 'puhui': {'on':False,'v':1.044},
     'w115': {'on':False,'v':.4}, 'w13': {'on':False,'base':0,'v':.35},
@@ -13,7 +13,7 @@ DEFAULT = {
     'idle': {'on':False,'target':0,'v':.5}, 'custom': {'on':False,'v':.8},
     'service': {'on':False,'v':2}, 'addon': {'on':False},
 }
-LABELS = dict(zip(DEFAULT, ['面单政策（总部明细）','面单成本','一客一价补贴','操作成本','管理成本','新普惠返利','1–1.5kg 补贴',
+LABELS = dict(zip(DEFAULT, ['面单政策（总部明细）','面单成本','包月费','一客一价补贴','操作成本','管理成本','新普惠返利','1–1.5kg 补贴',
     '1–3kg 超基数补贴','通票扣减','重货考核','市场闲置费','返利（手工）','售后客服成本','退改附加成本摊入客户成本']))
 # 面单政策按总部明细逐票计入后，这些手工政策项已包含在内，开着也不再重复计算。
 COVERED = ('subsidy', 'puhui', 'w115', 'w13', 'tongpiao')
@@ -40,7 +40,7 @@ def validate(value=None):
         for f,v in out[k].items():
             if f=='on':continue
             n=rules.finite(v,LABELS[k])
-            if n<0 or n>1e12 or (f=='share' and n>1):raise ValueError('模拟参数超出范围：'+LABELS[k])
+            if n<0 or n>1e12 or (f=='share' and n>1) or (f=='flow' and n not in (0,1)):raise ValueError('模拟参数超出范围：'+LABELS[k])
             out[k][f]=n
     return out
 
@@ -114,6 +114,7 @@ def effects(cb,sm,K,addon=0,units=None):
             if units is not None and q not in units:continue
             for k in DEFAULT:out[k].append(v[a.N]*per(k,(q+1)//2,sm,K))
             if sm['policy']['on']:out['policy'].append(v[a.REB]/10000)
+            if sm['monthly']['on']:out['monthly'].append(v[a.ZF if sm['monthly']['flow'] else a.ZC]/10000+v[a.NOB]/10000*sm['monthly']['v'])
             if sm['facesheet']['on']:out['facesheet'].append(v[a.ADJ]/10000+v[a.NOB]/10000*sm['facesheet']['v'])
             if sm['subsidy']['on']:out['subsidy'].append(-v[a.SUBN]/10000*sm['subsidy']['v'])
             out['addon'].append(addon*v[a.N])
@@ -180,8 +181,9 @@ def sql(sm,K,policy_column=True):
     sm=effective(sm,K if policy_column else {});parts=[];u='ceil(weight*10-1e-9)'
     if sm['policy']['on']:parts.append('coalesce(pol_amt,0)')
     if sm['facesheet']['on'] and policy_column:parts.append('coalesce(face_amt,%r)'%sm['facesheet']['v'])
+    if sm['monthly']['on'] and policy_column:parts.append('coalesce(%s,%r)'%('zf_amt' if sm['monthly']['flow'] else 'zc_amt',sm['monthly']['v']))
     for k in DEFAULT:
-        if not sm[k]['on'] or k in ('service','addon','subsidy','policy','facesheet'):continue
+        if not sm[k]['on'] or k in ('service','addon','subsidy','policy','facesheet','monthly'):continue
         if k=='w115':parts.append('CASE WHEN '+u+' BETWEEN 11 AND 15 THEN '+repr(-sm[k]['v'])+' ELSE 0 END')
         elif k=='w13':parts.append('CASE WHEN '+u+' BETWEEN 11 AND 30 THEN '+repr(-K[k])+' ELSE 0 END')
         elif k=='heavy':parts.append('CASE WHEN '+u+'>=31 THEN '+repr(K[k])+' ELSE 0 END')
