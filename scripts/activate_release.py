@@ -13,6 +13,8 @@ import time
 import urllib.request
 
 LABEL='uk.wuxiaoxia88.cost-studio'
+KEEP_RELEASE_BACKUPS=3      # 发布前整库备份每个约 4GB，只留最近 3 个（含本次）；每日备份在 backups/ 另有 3 天
+_RB=re.compile(r'v\d+\.\d+\.\d+-(\d{8}-\d{6})')
 
 
 def command(*args): subprocess.run([str(x) for x in args],check=True)
@@ -101,6 +103,15 @@ def online_backup(data,release):
     return dest
 
 
+def prune_release_backups(root,keep):
+    """按备份时间只留最新 keep 个「vX.Y.Z-YYYYMMDD-HHMMSS」目录；其他名字的目录一律不动。返回删掉的目录名。"""
+    if not root.is_dir():return []
+    dirs=sorted((m.group(1),p) for p in root.iterdir() if p.is_dir() and not p.is_symlink() and (m:=_RB.fullmatch(p.name)))
+    old=[p for _,p in dirs[:max(len(dirs)-keep,0)]]
+    for p in old:shutil.rmtree(p)
+    return [p.name for p in old]
+
+
 def plist_changed(installed,candidate):
     return candidate.exists() and plistlib.loads(candidate.read_bytes())!=plistlib.loads(installed.read_bytes())
 
@@ -119,6 +130,8 @@ def activate(base,data,release,main_plist,guard_plist):
     if changed and not can_install(candidate,main_plist):
         raise RuntimeError('本次发布修改了服务定义（plist），需要输入密码：ssh -t 后先 sudo -v 再运行本脚本')
     old_plist=main_plist.read_bytes()
+    # 先清旧的再备份：硬盘紧张时也能腾出位置，本次备份完成后正好剩 KEEP_RELEASE_BACKUPS 个。
+    pruned=prune_release_backups(data/'release-backups',KEEP_RELEASE_BACKUPS-1)
     backup=online_backup(data,release)
     (backup/'service.plist').write_bytes(old_plist)
     switched=False;unloaded=False;guard_stopped=False
@@ -131,7 +144,7 @@ def activate(base,data,release,main_plist,guard_plist):
         else:command('sudo','-n','launchctl','kickstart','-k','system/'+LABEL)
         health=wait_health(release.name[1:],data)
         shutil.copy2(release/'docs/部署与运维说明.md',base/'部署与运维说明.md')
-        print(json.dumps({'ok':True,'tag':release.name,'previous':str(previous),'backup':str(backup),'plistChanged':changed,'health':health},ensure_ascii=False))
+        print(json.dumps({'ok':True,'tag':release.name,'previous':str(previous),'backup':str(backup),'pruned':pruned,'plistChanged':changed,'health':health},ensure_ascii=False))
     except Exception:
         if switched:
             # Rollback is the only unchanged-plist path that unloads: never replace

@@ -59,4 +59,19 @@ class DeployTests(unittest.TestCase):
         with patch.object(d,'command',side_effect=command),patch.object(d,'online_backup',return_value=self.backup),patch.object(d,'unload') as unload,patch.object(d,'wait_port_free'),patch.object(d,'wait_health',side_effect=RuntimeError('health')):
             with self.assertRaises(RuntimeError):d.activate(self.base,self.data,self.new,self.plist,self.guard)
         self.assertEqual((self.base/'current').resolve(),self.old);self.assertEqual((self.data/'v2/warehouse.duckdb').read_bytes(),b'previous database');self.assertEqual((self.backup/'failed-state/warehouse.duckdb').read_bytes(),b'failed migration');self.assertEqual(unload.call_count,2)
+    def test_prune_keeps_newest_release_backups_only(self):
+        rb=self.data/'release-backups'
+        for n in ['v3.9.0-20261204-111211','v3.10.0-20261204-131759','v3.16.0-20261204-225643','v3.17.0-20261205-105448','initial-v3.2.1']:(rb/n).mkdir();(rb/n/'warehouse.duckdb').write_bytes(b'x')
+        (rb/'notes.txt').write_text('keep')
+        self.assertEqual(d.prune_release_backups(rb,2),['v3.9.0-20261204-111211','v3.10.0-20261204-131759'])   # 按时间而不是按版本号排序
+        self.assertEqual(sorted(p.name for p in rb.iterdir()),['initial-v3.2.1','notes.txt','v3.16.0-20261204-225643','v3.17.0-20261205-105448','verified'])
+        self.assertEqual(d.prune_release_backups(rb,5),[]);self.assertEqual(d.prune_release_backups(self.root/'missing',2),[])
+    def test_activate_prunes_before_backup(self):
+        rb=self.data/'release-backups';[(rb/n).mkdir() for n in ['v3.1.0-20261001-000000','v3.2.0-20261002-000000','v3.3.0-20261003-000000']]
+        seen=[]
+        def backup(data,release):seen.append(sorted(p.name for p in rb.iterdir()));return self.backup
+        out=io.StringIO()
+        with patch.object(d,'command'),patch.object(d,'online_backup',side_effect=backup),patch.object(d,'wait_health',return_value={'ok':True}),contextlib.redirect_stdout(out):
+            d.activate(self.base,self.data,self.new,self.plist,self.guard)
+        self.assertEqual(seen[0],['v3.2.0-20261002-000000','v3.3.0-20261003-000000','verified']);self.assertIn('"pruned": ["v3.1.0-20261001-000000"]',out.getvalue())
 if __name__=='__main__':unittest.main()
