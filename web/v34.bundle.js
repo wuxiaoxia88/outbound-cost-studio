@@ -1104,7 +1104,7 @@ function pfpHtml(){const head=`<section class="panel pfp-head"><div class="panel
 'use strict';
 // 客户报价：系统报价逐票核对实收、识别实际调价日并分时段、无对应系统报价的时段从实收反推；按分区 × 重量段测算成本与利润。
 const CQ={status:null,from:null,to:null,preset:null,biz:'own',check:null,loading:false,error:null,q:'',sort:'n',desc:true,filter:'all',
-  sel:null,cust:null,custLoading:false,period:0,costs:null,typeCosts:null,refCosts:null,policy:'own',ref:'',manual:-1,markMode:'profit',markVal:.2,round:.1,edits:{},seq:0,
+  sel:null,cust:null,custLoading:false,period:0,costs:null,typeCosts:null,refCosts:null,policy:'own',ref:'',manual:-1,markMode:'profit',markVal:.1,round:.1,edits:{},seq:0,
   target:'self',newName:'',newDaily:1000,mix:'ref',allCosts:null,drafts:null,draftTitle:'',mode:'check'};
 const cqRate=(ok,n)=>n?ok/n:0;
 function cqPreset(kind){const to=pfDay(CQ.status.to),from0=pfDay(CQ.status.from);let a,b;
@@ -1121,7 +1121,8 @@ async function cqOpen(l1,keep){CQ.sel=l1;CQ.cust=null;CQ.costs=null;CQ.custLoadi
   try{const req={from:CQ.from,to:CQ.to,biz:CQ.biz,l1};const[cu,co]=await Promise.all([api('cquote/customer',req),api('cquote/costs',req)]);
     if(CQ.sel!==l1)return;CQ.cust=cu;CQ.costs=co;CQ.period=Math.max(0,cu.periods.length-1);
     if(keep?.period){const i=cu.periods.findIndex(p=>p.from===keep.period.from&&p.to===keep.period.to);if(i>=0)CQ.period=i}
-    CQ.custLoading=false;render();cqPolicyData()}
+    CQ.custLoading=false;render();cqPolicyData();
+    if(!PF.policy)pfLoadPolicy().then(()=>{for(const x of [CQ.costs,CQ.typeCosts,CQ.refCosts,CQ.allCosts])if(x)x.cells=null;render()})}
   catch(e){CQ.custLoading=false;CQ.cust={error:e.message};render()}}
 async function cqPolicyData(){const row=CQ.check?.rows.find(r=>r.l1===CQ.sel);
   try{if(CQ.target==='new'&&CQ.mix==='all'&&!CQ.allCosts){CQ.allCosts=await api('cquote/costs',{from:CQ.from,to:CQ.to,biz:CQ.biz,all:true});render()}
@@ -1147,7 +1148,8 @@ function cqCells(t,costs){const zoneOf=cqZoneOf(t),bands=cqBands(t),cols=costs.c
   for(const row of costs.rows){const prov=row[idx('prov')],hw=row[idx('hw')],zi=zoneOf.get(prov);if(zi===undefined)continue;
     const z=t.zones[zi],tail=cqTail(z);let key;
     if(tail&&hw>tail.lo)key=zi+'|tail';else{const b=bands.find(b=>hw>(b.lo===0?-1:b.lo)&&hw<=b.hi);if(!b)continue;key=zi+'|'+cqBandKey(b)}
-    const a=cells.get(key)||{n:0,price:0,base:0,bb:0,zc:0,pol:0};for(const k of ['n','price','base','bb','zc','pol'])a[k]+=row[idx(k)]||0;cells.set(key,a)}
+    const a=cells.get(key)||{n:0,price:0,base:0,bb:0,zc:0,pol:0,mp:0};for(const k of ['n','price','base','bb','zc','pol'])a[k]+=row[idx(k)]||0;
+    const mp=lnMarg(hw);a.mp+=mp==null?-(row[idx('pol')]||0):mp*(row[idx('n')]||0);cells.set(key,a)}   // mp：新增一票的通用政策（正数为补贴）
   return cells}
 function cqPolicyOf(key,a){if(CQ.policy==='own'){const o=CQ.target==='new'&&CQ.mix!=='ref'?CQ.costs.cells?.get(key):a;return o&&o.n?o.pol/o.n:null}if(CQ.policy==='manual')return +CQ.manual||0;
   const src=CQ.policy==='type'?CQ.typeCosts:CQ.refCosts;if(!src?.cells)return null;const o=src.cells.get(key);return o&&o.n?o.pol/o.n:null}
@@ -1158,12 +1160,16 @@ function cqEstimate(t){const costs=cqBaseCosts();if(!costs||!CQ.costs)return nul
   for(const src of [CQ.costs,CQ.typeCosts,CQ.refCosts,CQ.allCosts])if(src&&!src.cells)src.cells=cqCells(t,src);
   const isNew=CQ.target==='new',mixN=[...cells.values()].reduce((s,a)=>s+a.n,0),scale=isNew&&mixN?(+CQ.newDaily||0)*30/mixN:1;
   const pub=costs.pub||0,op=costs.op||0,days=Math.max(1,(pfDay(CQ.cust.periods[CQ.period].to)-pfDay(CQ.cust.periods[CQ.period].from))/864e5+1),bands=cqBands(t),rows=[];
+  const daily=isNew?(+CQ.newDaily||0):[...cells.values()].reduce((s,a)=>s+a.n,0)/days,idle=lnIdle(daily,!isNew),tier=lnTier(daily,!isNew);
   t.zones.forEach((z,zi)=>{for(const b of [...bands.filter(b=>cqPriceOf(z,b)!=null),...(cqTail(z)?['tail']:[])]){const key=zi+'|'+(b==='tail'?'tail':cqBandKey(b)),a=cells.get(key);if(!a||!a.n)continue;
     const pol=cqPolicyOf(key,a),cur=b==='tail'?a.price/a.n:cqPriceOf(z,b),cost=pol==null?null:(a.base+a.bb+a.zc)/a.n+pol+op+pub;
     const edit=CQ.edits[key],sug=cost==null?null:cqSuggest(cost),neu=edit!=null&&edit!==''?+edit:cur;
-    rows.push({key,zone:z.name,provs:z.provinces,band:b==='tail'?'续重段（平均）':cqBandLabel(b),n:a.n*scale,cur,cost,pol,sug,neu,edited:edit!=null&&edit!==''})}});
+    // 三条线：新客户的底线用新增一票的通用政策、不含公共成本；老客户的挽留底线 = 自己的变动成本 − 流失后闲置费多罚 − 普惠降档损失
+    const marg=cost==null?null:isNew?(a.base+a.bb+a.zc)/a.n-a.mp/a.n+op:cost-pub,polDiff=isNew&&pol!=null?-pol-a.mp/a.n:0;
+    rows.push({key,zone:z.name,provs:z.provinces,band:b==='tail'?'续重段（平均）':cqBandLabel(b),n:a.n*scale,cur,cost,full:cost,marg,polDiff,floor:marg==null?null:marg-idle-tier,pol,sug,neu,edited:edit!=null&&edit!==''})}});
   const tot=rows.reduce((s,r)=>({n:s.n+r.n,cur:s.cur+(r.cost==null?0:(r.cur-r.cost)*r.n),neu:s.neu+(r.cost==null?0:(r.neu-r.cost)*r.n),delta:s.delta+(r.neu-r.cur)*r.n}),{n:0,cur:0,neu:0,delta:0});
-  return {rows,tot,days:isNew?30:days,pub,op,isNew}}
+  const L=lnSum(rows),month=isNew?daily*30:(L.n/days)*30;
+  return {rows,tot,days:isNew?30:days,pub,op,isNew,lines:{...L,isNew,pub,idle,tier,target:lnTarget(L.full,CQ.markMode,CQ.markVal),month,daily,cur:isNew?null:L.cur}}}
 
 // ---------- 报价草稿 ----------
 function cqFinalTable(t,e){const byKey=new Map(e.rows.map(r=>[r.key,r]));
@@ -1231,13 +1237,13 @@ function cqEstimatePanel(t){const e=cqEstimate(t);if(!CQ.costs)return '<p class=
    <div class="field"><span class="lab">保存为草稿</span><span style="display:flex;gap:6px"><input class="pf-in" id="cqDraftTitle" value="${esc(CQ.draftTitle)}" placeholder="如 2027 年调价方案" style="width:170px">${btn('保存','data-cqsave')}</span></div></div>`;
   const per=v=>v==null?'<span class="hint">—</span>':f3(v);
   if(!e)return ctl+'<p class="hint" role="status">正在读取参考数据…</p>';
-  return ctl+`<p class="hint">${e.isNew?`新客户按 ${int(CQ.newDaily)} 票/天、30 天折算件量，各格占比取${{ref:'本客户',type:'同类客户',all:'全网点'}[CQ.mix]}；`:''}成本底线 = 出港实扣（或无账单件按总部口径）+ 面单成本 + 包月费（按票数）+ 政策 + 线下操作成本 ${f3(e.op)} 元/票 + 公共成本 ${f3(e.pub)} 元/票；重量为总部结算重量；${e.isNew?'件量为每月':'本时段 '+Math.round(e.days)+' 天'}。续重段按平均单价测算。</p>
-  <div class="tw pf-scroll"><table class="list"><thead><tr><th>分区</th><th>重量段</th><th>票数</th><th>占比</th><th>当前价</th><th>单票政策</th><th>成本底线</th><th>当前单票利润</th><th>建议价</th><th>新报价</th><th>新单票利润</th><th>利润变化（${e.isNew?'每月':'本时段'}）</th></tr></thead><tbody>
-  ${e.rows.map(r=>`<tr><td title="${esc(r.provs.join('、'))}">${esc(r.zone)}</td><td>${esc(r.band)}</td><td class="num">${int(r.n)}</td><td class="num">${pct(e.tot.n?r.n/e.tot.n:0)}</td><td class="num">${f3(r.cur)}</td><td class="num">${per(r.pol)}</td><td class="num">${per(r.cost)}</td>
+  return ctl+lnPanel(e.lines)+`<p class="hint">${e.isNew?`新客户按 ${int(CQ.newDaily)} 票/天、30 天折算件量，各格占比取${{ref:'本客户',type:'同类客户',all:'全网点'}[CQ.mix]}；`:''}全成本 = 出港实扣（或无账单件按总部口径）+ 面单成本 + 包月费（按票数）+ 政策 + 线下操作成本 ${f3(e.op)} 元/票 + 公共成本 ${f3(e.pub)} 元/票；${e.isNew?'底线 = 新增件成本（新增一票的通用政策，不含公共成本）− 本月闲置费 − 普惠跳档':'挽留底线 = 全成本 − 公共成本 − 流失后闲置费多罚 − 普惠降档损失'}；建议价 = 全成本 + 目标利润；重量为总部结算重量；${e.isNew?'件量为每月':'本时段 '+Math.round(e.days)+' 天'}。续重段按平均单价测算。</p>
+  <div class="tw pf-scroll"><table class="list"><thead><tr><th>分区</th><th>重量段</th><th>票数</th><th>占比</th><th>当前价</th><th>单票政策</th><th>${e.isNew?'底线':'挽留底线'}</th><th>全成本</th><th>当前单票利润</th><th>建议价</th><th>新报价</th><th>新单票利润</th><th>利润变化（${e.isNew?'每月':'本时段'}）</th></tr></thead><tbody>
+  ${e.rows.map(r=>`<tr><td title="${esc(r.provs.join('、'))}">${esc(r.zone)}</td><td>${esc(r.band)}</td><td class="num">${int(r.n)}</td><td class="num">${pct(e.tot.n?r.n/e.tot.n:0)}</td><td class="num">${f3(r.cur)}</td><td class="num">${per(r.pol)}</td><td class="num ${r.floor!=null&&r.cur<r.floor?'up':''}">${per(r.floor)}</td><td class="num">${per(r.cost)}</td>
    <td class="num ${r.cost!=null&&r.cur-r.cost<0?'up':''}">${r.cost==null?'—':f3(r.cur-r.cost)}</td><td class="num">${per(r.sug)}</td>
    <td><input class="pf-in pf-num cq-edit ${r.edited?'cq-edited':''}" data-cqkey="${esc(r.key)}" type="number" step="0.01" value="${r.edited?CQ.edits[r.key]:''}" placeholder="${f3(r.cur)}" style="width:80px"></td>
    <td class="num ${r.cost!=null&&r.neu-r.cost<0?'up':''}">${r.cost==null?'—':f3(r.neu-r.cost)}</td><td class="num ${r.neu-r.cur<0?'up':''}">${r.neu!==r.cur?int((r.neu-r.cur)*r.n):''}</td></tr>`).join('')}
-  <tr class="pf-sum"><td colspan="2">合计</td><td class="num">${int(e.tot.n)}</td><td></td><td></td><td></td><td></td><td class="num">${int(e.tot.cur)}</td><td></td><td></td><td class="num">${int(e.tot.neu)}</td><td class="num">${e.tot.delta?int(e.tot.delta):''}</td></tr></tbody></table></div>
+  <tr class="pf-sum"><td colspan="2">合计</td><td class="num">${int(e.tot.n)}</td><td></td><td></td><td></td><td class="num">${f3(e.lines.floor)}</td><td></td><td class="num">${int(e.tot.cur)}</td><td></td><td></td><td class="num">${int(e.tot.neu)}</td><td class="num">${e.tot.delta?int(e.tot.delta):''}</td></tr></tbody></table></div>
   <p class="hint">${e.isNew?`按模板价每月利润约 ${int(e.tot.cur)} 元，按新报价约 ${int(e.tot.neu)} 元。`:`按本时段件量：当前利润 ${int(e.tot.cur)} 元，改价后 ${int(e.tot.neu)} 元；折合每月约 ${int(e.tot.delta/e.days*30)} 元变化（未考虑改价后件量变化）。`}</p>`}
 function cqDetail(){const c=CQ.cust;
   if(CQ.custLoading||!c)return `<section class="panel"><p class="hint" role="status">正在分析 ${esc(CQ.sel)}…</p></section>`;
@@ -1305,12 +1311,75 @@ async function cqFromProfit(l1){st.page='cquote';CQ.status=CQ.status||PF.status;
   window.scrollTo(0,0);await cqLoad();await cqOpen(l1)}
 
 ;
+// v34-lines.js
+'use strict';
+// 三条线报价：底线 / 全成本 / 建议价。新客户与老客户测算共用。
+// 全成本 = 长期必须覆盖（含公共成本、实际平均政策）；底线 = 新增件真正多花的钱（新客户），或客户流失后网点的损失（老客户）；
+// 建议价 = 全成本 + 目标利润。闲置费、普惠跳档按政策手册与本月进度计算（PF.policy.marginal）。
+const LN={idle:true,tier:true};
+const lnM=()=>PF.policy?.marginal||null;
+// 普惠：按当天总票数分档，全部票按同一档结算
+function lnRate(n){const m=lnM();if(!m?.tiers?.length)return 0;for(const t of m.tiers)if(t.hi==null||n<=t.hi)return t.rate;return m.tiers[m.tiers.length-1].rate}
+function lnSite(){const m=lnM();return m?(m.avgDaily||m.dailyTickets||0):0}
+// 新增一票的面单政策（正数为补贴）；没有政策手册时返回 null
+function lnMarg(w){const m=lnM();if(!m)return null;const b=m.bands.find(x=>w<=x.w)||m.bands[m.bands.length-1];return b.total}
+// 本月闲置费：缺口内每一票少罚 / 多罚 perTicket。新客户的量超过剩余天数的缺口时按比例折算。
+function lnIdle(daily,retain){const m=lnM(),i=m?.idle?.[0];if(!LN.idle||!i||i.shortfall<=0)return 0;
+  if(retain)return i.perTicket;const add=daily*(m.daysLeft||0);return add>0?i.perTicket*Math.min(1,i.shortfall/add):0}
+// 普惠跳档：新客户让网点升档时存量件多拿的返利摊到新件；老客户流失让网点降档时剩下的件少拿的返利摊到该客户
+function lnTier(daily,retain){if(!LN.tier||!daily||!lnM())return 0;const S=lnSite();
+  return retain?Math.max(0,(S-daily)*(lnRate(S)-lnRate(S-daily)))/daily:Math.max(0,S*(lnRate(S+daily)-lnRate(S)))/daily}
+function lnTarget(full,mode,val){return mode==='pct'?full*(+val||0)/100:(+val||0)}
+
+// o: {isNew, full, marg, pub, polDiff, idle, tier, floor, sug, target, month, daily, cur}
+function lnCards(o){const card=(l,v,c,s)=>`<div class="ln-card" style="--c:${c}"><span>${l}</span><b class="num">${v==null?'—':f3(v)}</b><i>${s}</i></div>`;
+  const verdict=o.cur==null?'':o.cur>=o.full?'<span class="badge down">高于全成本：健康</span>':o.cur>=o.floor?'<span class="badge warn">在底线和全成本之间：只赚边际</span>':'<span class="badge up">低于底线：必须涨价</span>';
+  return `<div class="ln-cards">${card(o.isNew?'底线（新增件真正多花的钱）':'挽留底线（客户走了网点的损失）',o.floor,'var(--r2)',o.isNew?'低于它，每多接一票就多亏':'低于它，不如让客户走')}
+   ${card('全成本（长期必须覆盖）',o.full,'var(--accent)',`含线下操作、公共成本 ${f3(o.pub)}`)}
+   ${card('建议价',o.sug,'var(--g2)',`全成本 + 目标利润 ${f3(o.target)}${o.month?`；每月约 ${int(o.target*o.month)} 元`:''}`)}
+   ${o.cur!=null?card('当前实收',o.cur,'var(--ink2)',verdict):card('可让价空间',o.sug-o.floor,'var(--warn)',o.month?`建议价到底线；每月 ${int((o.sug-o.floor)*o.month)} 元`:'建议价到底线')}</div>`}
+function lnSteps(o){return o.isNew?[['全成本',o.full,1],['− 公共成本（固定，不随件量变）',-o.pub],['政策：新客户只拿通用政策，没有一客一价等专属政策',o.polDiff],['= 新增件成本',o.marg,1],
+    ['− 本月闲置费少罚',-o.idle],['− 普惠跳档：存量件多拿的返利摊到新件',-o.tier],['= 底线',o.floor,1]]
+  :[['全成本',o.full,1],['− 公共成本（客户走了也省不掉）',-o.pub],['= 客户自己的变动成本',o.marg,1],['− 流失后闲置费多罚',-o.idle],['− 流失后普惠降档，剩下的件少拿',-o.tier],['= 挽留底线',o.floor,1]]}
+function lnWaterfall(o){let run=0;const pts=lnSteps(o).map(([k,v,base])=>{if(base){run=v;return [k,0,v,v,1]}const a=run;run+=v;return [k,a,run,v,0]});
+  const xs=pts.flatMap(p=>p[4]?[p[2]]:[p[1],p[2]]),lo=Math.min(...xs)-0.3,hi=Math.max(...xs)+0.05,X=v=>(Math.max(v,lo)-lo)/(hi-lo)*100;
+  return `<div class="pfp-wf ln-wf">${pts.map(([k,a,b,v,base])=>{const l=X(Math.min(a,b)),w=Math.max(X(Math.max(a,b))-l,0.5);
+    return `<span>${k}</span><div class="pfp-tr" title="${k}：${base?f3(v):signed(v)}"><i class="${base?(k.includes('底线')?'neg':'base'):v>0?'neg':'pos'}" style="left:${l}%;width:${w}%"></i></div><span class="num">${base?f3(v):signed(v)}</span>`}).join('')}</div>`}
+function lnNotes(o){const m=lnM(),out=[],S=lnSite();
+  if(!m)return ['尚未导入网点政策手册：新增件政策按实际平均值，闲置费、普惠跳档不计。'];
+  if(o.isNew&&o.polDiff)out.push(`新客户按「新增一票」的通用政策算（普惠 ${f3(m.puhuiTier?.rate)}、1~1.5kg 补贴、1~3kg 超基数、燃油、通票），拿不到一客一价等专属政策，比实际平均${o.polDiff>0?'贵':'便宜'} ${f3(Math.abs(o.polDiff))} 元/票。`);
+  const i=m.idle?.[0];
+  if(LN.idle&&i&&i.shortfall>0)out.push(`本月闲置费：指标 ${int(i.target)} 票，按日均 ${int(i.avgDaily)} 预计差 ${int(i.shortfall)} 票（罚约 ${int(i.penalty)} 元）。${o.isNew?'新增':'客户少发'}的每一票${o.isNew?'少罚':'多罚'} ${f3(i.perTicket)} 元${o.isNew&&o.idle<i.perTicket?`；客户的量超过剩余 ${m.daysLeft} 天的缺口，折合 ${f3(o.idle)} 元/票`:''}。<b>只对 ${esc(m.month)} 有效</b>，下个月要看新指标。`);
+  else if(LN.idle&&i)out.push('本月闲置费预计已达标，不计。');
+  if(LN.tier&&o.daily){const d=o.daily,S2=o.isNew?S+d:S-d;
+    out.push(lnRate(S2)!==lnRate(S)?`网点日均 ${int(S)} → ${int(S2)} 票，普惠 ${f3(lnRate(S))} → ${f3(lnRate(S2))}，${o.isNew?'存量件每天多拿':'剩下的件每天少拿'} ${int(Math.abs(o.tier*d))} 元，摊到每票 ${f3(o.tier)}。`
+      :`网点日均 ${int(S)} 票，${o.isNew?'加上':'去掉'}这个客户（${int(d)} 票/天）后仍在同一普惠档，不计跳档。`)}
+  return out}
+function lnStrategies(o){const S=[['保守（全成本 + 0.20）',o.full+0.2],[`标准（全成本 + 目标利润 ${f3(o.target)}）`,o.sug],['守量（全成本）',o.full],['抢量（底线和全成本的中点）',(o.floor+o.full)/2],['极限（底线 + 0.02）',o.floor+0.02]];
+  if(o.cur!=null)S.unshift(['维持现价',o.cur]);const m=o.month||0;
+  return `<table class="list ln-strat"><thead><tr><th>策略</th><th>单票价</th><th>单票利润（全成本口径）</th><th>月利润</th><th>比底线多</th><th>月贡献（底线口径）</th></tr></thead><tbody>
+   ${S.map(([k,p])=>`<tr><td>${k}</td><td class="num"><b>${f3(p)}</b></td><td class="num ${p<o.full?'up':'down'}">${signed(p-o.full)}</td><td class="num ${p<o.full?'up':'down'}">${int((p-o.full)*m)}</td><td class="num">${signed(p-o.floor)}</td><td class="num">${int((p-o.floor)*m)}</td></tr>`).join('')}</tbody></table>`}
+function lnPanel(o){if(o.full==null||!Number.isFinite(o.full))return '';
+  const m=lnM(),i=m?.idle?.[0];
+  return `<section class="lnp"><div class="ln-head"><h3>三条线</h3><span class="hint">按${o.isNew?'预计':'实际'}件量结构加权，元/票</span>
+   <label class="hint"><input type="checkbox" data-lnidle ${LN.idle?'checked':''} ${i?'':'disabled'}> 计入本月闲置费${i&&i.shortfall>0?'':'（本月预计达标）'}</label>
+   <label class="hint"><input type="checkbox" data-lntier ${LN.tier?'checked':''} ${m?'':'disabled'}> 计入普惠${o.isNew?'跳档':'降档'}</label></div>
+   ${lnCards(o)}<div class="ln-grid"><div>${lnWaterfall(o)}<ul class="pfp-say">${lnNotes(o).map(x=>`<li>${x}</li>`).join('')}</ul></div><div class="tw">${lnStrategies(o)}</div></div></section>`}
+// 按件量加权汇总各格的三条线
+function lnSum(rows){const w=rows.reduce((s,r)=>s+(r.full==null?0:r.n),0)||1,sum=k=>rows.reduce((s,r)=>s+(r.full==null||r[k]==null?0:r[k]*r.n),0)/w;
+  return {full:sum('full'),marg:sum('marg'),floor:sum('floor'),sug:sum('sug'),cur:sum('cur'),polDiff:sum('polDiff'),n:w}}
+
+document.addEventListener('change',e=>{const t=e.target;if(st.page!=='cquote')return;
+  if(t.hasAttribute('data-lnidle')){LN.idle=t.checked;render();return}
+  if(t.hasAttribute('data-lntier')){LN.tier=t.checked;render();return}});
+
+;
 // v34-newquote.js
 'use strict';
 // 新客户极简测算：不需要客户的发货数据。成本用网点自己的「省 × 0.1kg」单票成本（总部结算重量），
 // 政策按新增一票的边际值（政策手册规则），重量结构由用户选：网点整体 / 均重相近的客户 / 像某个老客户，再按重量段微调占比。
-const NQ={src:'site',near:.8,like:'',daily:1000,name:'',product:'',split:true,excl:new Set(['五区']),policy:'marginal',idle:false,
-  markMode:'profit',markVal:.2,round:.1,shares:null,edits:{},data:null,dataKey:'',loading:false,error:null};
+const NQ={src:'site',near:.8,like:'',daily:1000,name:'',product:'',split:true,excl:new Set(['五区']),
+  markMode:'profit',markVal:.1,round:.1,shares:null,edits:{},data:null,dataKey:'',loading:false,error:null};
 const NQ_BANDS=[[0,.5],[.5,1],[1,1.2],[1.2,1.5],[1.5,2],[2,3],[3,5],[5,999]];
 const nqBandLabel=([lo,hi])=>hi>=999?`${lo}kg 以上`:`${lo}–${hi}kg`;
 const nqBandOf=w=>NQ_BANDS.findIndex(([lo,hi])=>w>(lo===0?-1:lo)&&w<=hi);
@@ -1323,27 +1392,25 @@ async function nqLoad(){const req=nqReq(),key=JSON.stringify(req);if(NQ.dataKey=
   NQ.dataKey=key;NQ.loading=true;NQ.error=null;NQ.shares=null;render();
   try{const[d]=await Promise.all([api('cquote/costs',req),PF.policy?null:pfLoadPolicy()]);if(NQ.dataKey!==key)return;NQ.data=d;NQ.loading=false;render()}
   catch(e){if(NQ.dataKey===key){NQ.loading=false;NQ.error=e.message;render()}}}
-// 新增一票的政策（正数为补贴）：取政策手册的边际值；没有导入手册或选「网点平均」时用该格实际平均值
-function nqPolicy(hw,a){const m=PF.policy?.marginal;
-  if(NQ.policy==='marginal'&&m){const b=m.bands.find(x=>hw<=x.w)||m.bands[m.bands.length-1];return b.total+(NQ.idle?m.idleExtra||0:0)}
-  return a.n?-a.pol/a.n:0}
+// 三条线：全成本用该格实际平均政策；新增件成本用政策手册里新增一票的通用政策（没有手册时用实际平均），不含公共成本
 function nqCalc(){const d=NQ.data;if(!d)return null;const idx=k=>d.cols.indexOf(k),zones=nqZones(),zoneOf=new Map();
   zones.forEach((z,i)=>z.provinces.forEach(p=>zoneOf.set(p,i)));
   const cells=new Map(),band=NQ_BANDS.map(()=>0);let total=0;
   for(const r of d.rows){const prov=r[idx('prov')],hw=r[idx('hw')],zi=zoneOf.get(prov),bi=nqBandOf(hw);if(zi===undefined||bi<0||NQ.excl.has(zones[zi].name))continue;
     const a={n:r[idx('n')],base:r[idx('base')],bb:r[idx('bb')],zc:r[idx('zc')],pol:r[idx('pol')]};if(!a.n)continue;
-    const sys=(a.base+a.bb+a.zc)/a.n,pol=nqPolicy(hw,a),k=zi+'|'+bi,c=cells.get(k)||{zi,bi,n:0,cost:0,sys:0,pol:0};
-    c.n+=a.n;c.sys+=sys*a.n;c.pol+=pol*a.n;cells.set(k,c);band[bi]+=a.n;total+=a.n}
+    const sys=(a.base+a.bb+a.zc)/a.n,mp=lnMarg(hw),k=zi+'|'+bi,c=cells.get(k)||{zi,bi,n:0,sys:0,act:0,mp:0};
+    c.n+=a.n;c.sys+=sys*a.n;c.act+=-a.pol;c.mp+=(mp==null?-a.pol/a.n:mp)*a.n;cells.set(k,c);band[bi]+=a.n;total+=a.n}
   if(!total)return {rows:[],bands:band,total:0};
   const src=band.map(x=>x/total),want=NQ.shares?NQ.shares.map(x=>(+x||0)/100):src,sum=want.reduce((s,x)=>s+x,0)||1;
-  const month=(+NQ.daily||0)*30,op=d.op||0,pub=d.pub||0,rows=[];
+  const month=(+NQ.daily||0)*30,op=d.op||0,pub=d.pub||0,rows=[],idle=lnIdle(+NQ.daily||0),tier=lnTier(+NQ.daily||0);
   for(const c of cells.values()){const bandShare=want[c.bi]/sum,share=band[c.bi]?c.n/band[c.bi]*bandShare:0;if(!share)continue;
-    const cost=c.sys/c.n-c.pol/c.n+op+pub,key=c.zi+'|'+c.bi,sug=nqSuggest(cost),e=NQ.edits[key],price=e!=null&&e!==''?+e:sug;
+    const full=c.sys/c.n-c.act/c.n+op+pub,marg=c.sys/c.n-c.mp/c.n+op,key=c.zi+'|'+c.bi,sug=nqSuggest(full),e=NQ.edits[key],price=e!=null&&e!==''?+e:sug;
     rows.push({key,zi:c.zi,bi:c.bi,zone:zones[c.zi].name,provs:zones[c.zi].provinces,band:nqBandLabel(NQ_BANDS[c.bi]),share,n:share*month,
-      sys:c.sys/c.n,pol:c.pol/c.n,cost,sug,price,edited:e!=null&&e!==''})}
+      sys:c.sys/c.n,pol:c.mp/c.n,full,cost:full,marg,polDiff:(c.act-c.mp)/c.n,floor:marg-idle-tier,sug,price,edited:e!=null&&e!==''})}
   rows.sort((x,y)=>x.zi-y.zi||x.bi-y.bi);
   const tot=rows.reduce((s,r)=>({n:s.n+r.n,profit:s.profit+(r.price-r.cost)*r.n,inc:s.inc+r.price*r.n,cost:s.cost+r.cost*r.n}),{n:0,profit:0,inc:0,cost:0});
-  return {rows,tot,src,want:want.map(x=>x/sum),zones,op,pub,month}}
+  const L=lnSum(rows);
+  return {rows,tot,src,want:want.map(x=>x/sum),zones,op,pub,month,lines:{...L,isNew:true,pub,idle,tier,target:lnTarget(L.full,NQ.markMode,NQ.markVal),month,daily:+NQ.daily||0,cur:null}}}
 function nqSuggest(cost){const v=NQ.markMode==='profit'?cost+(+NQ.markVal||0):cost*(1+(+NQ.markVal||0)/100);const r=+NQ.round||.01;return Math.ceil(v/r-1e-9)*r}
 function nqPanel(){
   const others=(CQ.check?.rows||[]).filter(r=>r.l1).sort((a,b)=>b.n-a.n).slice(0,200),zones=nqZones(),m=PF.policy?.marginal;
@@ -1356,8 +1423,6 @@ function nqPanel(){
     ${NQ.src==='like'?`<select id="nqLike" class="btn">${opt('',!NQ.like,'选择老客户')}${others.map(r=>opt(r.l1,NQ.like===r.l1,r.l1)).join('')}</select>`:''}</div></div>
    <div class="scope cq-ctl"><div class="field"><span class="lab">不包的区（点选）</span><div class="seg">${zones.map(z=>`<button data-nqzone="${esc(z.name)}" aria-pressed="${!NQ.excl.has(z.name)}" title="${esc(z.provinces.join('、'))}">${esc(z.name)}</button>`).join('')}</div>
      <label class="hint"><input type="checkbox" id="nqSplit" ${NQ.split?'checked':''}> 北京、上海单独报价</label></div>
-   <div class="field"><span class="lab">政策口径</span><div class="seg"><button data-nqpol="marginal" aria-pressed="${NQ.policy==='marginal'}" ${m?'':'disabled title="尚未导入政策手册"'}>新增件边际值</button><button data-nqpol="avg" aria-pressed="${NQ.policy==='avg'}">网点实际平均</button></div>
-     ${m&&NQ.policy==='marginal'&&m.idleExtra?`<label class="hint"><input type="checkbox" id="nqIdle" ${NQ.idle?'checked':''}> 计入闲置费少罚 ${f3(m.idleExtra)} 元/票</label>`:''}</div>
    <div class="field"><span class="lab">目标利润</span><div class="seg"><button data-nqmark="profit" aria-pressed="${NQ.markMode==='profit'}">每票加</button><button data-nqmark="pct" aria-pressed="${NQ.markMode==='pct'}">成本加成</button></div>
      <input class="pf-in pf-num" id="nqMark" type="number" step="0.01" value="${NQ.markVal}" style="width:80px"> ${NQ.markMode==='profit'?'元/票':'%'}</div>
    <div class="field"><span class="lab">建议价取整</span><select id="nqRound" class="btn">${[[.01,'0.01 元'],[.05,'0.05 元'],[.1,'0.1 元']].map(([v,l])=>opt(v,+NQ.round===v,l)).join('')}</select></div>
@@ -1369,13 +1434,13 @@ function nqPanel(){
    <tr><td>本客户占比 %</td>${e.want.map((x,i)=>`<td><input class="pf-in pf-num nq-share" data-nqi="${i}" type="number" min="0" step="1" value="${Math.round(x*1000)/10}" style="width:64px"></td>`).join('')}<td>${btn('恢复参考','data-nqreset')}</td></tr></tbody></table></div>
    <p class="hint">重量结构${NQ.src==='near'?`取均重 ${NQ.near}kg 左右的 ${NQ.data.similar?.length||0} 个客户${NQ.data.similar?.length?'（'+esc(NQ.data.similar.slice(0,6).join('、'))+(NQ.data.similar.length>6?' 等':'')+'）':''}`:NQ.src==='like'&&NQ.like?`取 ${esc(NQ.like)}`:'取网点整体'}；段内 0.1kg 分布和流向沿用参考，改占比后按比例缩放。</p>`;
   const per=v=>f3(v);
-  const grid=`<div class="tw pf-scroll"><table class="list"><thead><tr><th>分区</th><th>重量段</th><th>占比</th><th>月票数</th><th>系统成本</th><th>政策（补贴）</th><th>成本底线</th><th>建议价</th><th>报价</th><th>单票利润</th><th>月利润</th></tr></thead><tbody>
-   ${e.rows.map(r=>`<tr><td title="${esc(r.provs.join('、'))}">${esc(r.zone)}</td><td>${esc(r.band)}</td><td class="num">${pct(r.share)}</td><td class="num">${int(r.n)}</td><td class="num">${per(r.sys)}</td><td class="num">${per(r.pol)}</td><td class="num">${per(r.cost)}</td><td class="num">${per(r.sug)}</td>
+  const grid=`<div class="tw pf-scroll"><table class="list"><thead><tr><th>分区</th><th>重量段</th><th>占比</th><th>月票数</th><th>新增件政策（补贴）</th><th>底线</th><th>全成本</th><th>建议价</th><th>报价</th><th>单票利润</th><th>月利润</th></tr></thead><tbody>
+   ${e.rows.map(r=>`<tr><td title="${esc(r.provs.join('、'))}">${esc(r.zone)}</td><td>${esc(r.band)}</td><td class="num">${pct(r.share)}</td><td class="num">${int(r.n)}</td><td class="num">${per(r.pol)}</td><td class="num ${r.price<r.floor?'up':''}">${per(r.floor)}</td><td class="num">${per(r.full)}</td><td class="num">${per(r.sug)}</td>
     <td><input class="pf-in pf-num nq-edit ${r.edited?'cq-edited':''}" data-nqkey="${r.key}" type="number" step="0.01" value="${r.edited?NQ.edits[r.key]:''}" placeholder="${f3(r.sug)}" style="width:80px"></td>
     <td class="num ${r.price-r.cost<0?'up':''}">${f3(r.price-r.cost)}</td><td class="num ${r.price-r.cost<0?'up':''}">${int((r.price-r.cost)*r.n)}</td></tr>`).join('')}
-   <tr class="pf-sum"><td colspan="3">合计</td><td class="num">${int(e.tot.n)}</td><td colspan="2"></td><td class="num">${e.tot.n?f3(e.tot.cost/e.tot.n):''}</td><td></td><td class="num">${e.tot.n?f3(e.tot.inc/e.tot.n):''}</td><td class="num">${e.tot.n?f3(e.tot.profit/e.tot.n):''}</td><td class="num ${e.tot.profit<0?'up':''}">${int(e.tot.profit)}</td></tr></tbody></table></div>`;
-  return ctl+shareRow+`<p class="hint">成本底线 = 网点同格（省 × 0.1kg，总部结算重量）的出港实扣 + 面单成本 + 包月费 − 政策 + 线下操作成本 ${f3(e.op)} + 公共成本 ${f3(e.pub)} 元/票；
-   政策取${NQ.policy==='marginal'&&m?`新增一票的边际值（按 ${int(m.dailyTickets)} 票/天的普惠档位，不含一客一价）`:'网点同格实际平均值（含大客户一客一价，会偏乐观）'}。报价留空即按建议价。按 ${int(NQ.daily)} 票/天 × 30 天，月利润约 <b>${int(e.tot.profit)}</b> 元。</p>`+grid}
+   <tr class="pf-sum"><td colspan="3">合计</td><td class="num">${int(e.tot.n)}</td><td></td><td class="num">${f3(e.lines.floor)}</td><td class="num">${e.tot.n?f3(e.tot.cost/e.tot.n):''}</td><td></td><td class="num">${e.tot.n?f3(e.tot.inc/e.tot.n):''}</td><td class="num">${e.tot.n?f3(e.tot.profit/e.tot.n):''}</td><td class="num ${e.tot.profit<0?'up':''}">${int(e.tot.profit)}</td></tr></tbody></table></div>`;
+  return ctl+shareRow+lnPanel(e.lines)+`<p class="hint">全成本 = 网点同格（省 × 0.1kg，总部结算重量）的出港实扣 + 面单成本 + 包月费 − 实际平均政策 + 线下操作成本 ${f3(e.op)} + 公共成本 ${f3(e.pub)} 元/票；
+   底线 = 新增件成本（政策取${m?`新增一票的通用政策，按 ${int(m.dailyTickets)} 票/天的普惠档位，不含一客一价`:'实际平均值（尚未导入政策手册）'}，不含公共成本）− 本月闲置费 − 普惠跳档。建议价 = 全成本 + 目标利润。报价留空即按建议价；单票利润、月利润按全成本算。按 ${int(NQ.daily)} 票/天 × 30 天，月利润约 <b>${int(e.tot.profit)}</b> 元。</p>`+grid}
 function nqExport(){const e=nqCalc();if(!e?.rows.length)return;const zs=[...new Set(e.rows.map(r=>r.zi))],bs=[...new Set(e.rows.map(r=>r.bi))].sort((a,b)=>a-b),by=new Map(e.rows.map(r=>[r.key,r]));
   const rows=zs.map(zi=>[e.zones[zi].name,e.zones[zi].provinces.join('、'),...bs.map(bi=>{const r=by.get(zi+'|'+bi);return r?Math.round(r.price*100)/100:''})]);
   pfDownload([{name:'报价单',headers:['分区','省份',...bs.map(i=>nqBandLabel(NQ_BANDS[i]))],rows},{name:'说明',headers:['项目','内容'],rows:[['客户',NQ.name||'新客户'],['产品',NQ.product||''],['重量','以总部结算重量为准，左开右闭'],['不包区域',[...NQ.excl].join('、')||'无'],['生成时间',new Date().toLocaleString('zh-CN')]]}],`报价单_${NQ.name||'新客户'}.xlsx`)}
@@ -1383,7 +1448,6 @@ function nqExport(){const e=nqCalc();if(!e?.rows.length)return;const zs=[...new 
 document.addEventListener('click',e=>{if(st.page!=='cquote'||CQ.mode!=='new')return;const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
   if(d.nqsrc){NQ.src=d.nqsrc;NQ.edits={};if(NQ.src!=='like'||NQ.like)nqLoad();else render();return}
   if(d.nqzone){NQ.excl.has(d.nqzone)?NQ.excl.delete(d.nqzone):NQ.excl.add(d.nqzone);render();return}
-  if(d.nqpol){NQ.policy=d.nqpol;render();return}
   if(d.nqmark){NQ.markMode=d.nqmark;render();return}
   if(t.hasAttribute('data-nqreset')){NQ.shares=null;render();return}
   if(t.hasAttribute('data-nqclear')){NQ.edits={};render();return}
@@ -1397,6 +1461,5 @@ document.addEventListener('change',e=>{if(st.page!=='cquote'||CQ.mode!=='new')re
   if(t.id==='nqNear'){NQ.near=Math.max(.1,+t.value||.8);nqLoad();return}
   if(t.id==='nqLike'){NQ.like=t.value;NQ.edits={};if(NQ.like)nqLoad();return}
   if(t.id==='nqSplit'){NQ.split=t.checked;NQ.edits={};render();return}
-  if(t.id==='nqIdle'){NQ.idle=t.checked;render();return}
   if(t.id==='nqMark'){NQ.markVal=+t.value||0;render();return}
   if(t.id==='nqRound'){NQ.round=+t.value;render();return}});

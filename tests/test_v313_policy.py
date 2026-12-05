@@ -94,6 +94,8 @@ class Policy(unittest.TestCase):
         self.assertAlmostEqual(tot[1.2], 1.102-0.03-0.1+0.4+0.35)              # 已超日基数：1~3kg 得奖 0.35
         self.assertAlmostEqual(tot[2.0], 1.102-0.03-0.1+0.35)
         self.assertEqual(m['idleExtra'], 0.5)
+        self.assertEqual([(x['lo'], x['hi']) for x in m['tiers']], [(0, 100), (100, None)])         # 三条线报价用的普惠档位
+        self.assertEqual((m['idle'][0]['shortfall'], m['idle'][0]['perTicket'], m['daysLeft'], m['month']), (2480, 0.5, 29, '2026-12'))
         self.assertAlmostEqual(policy.marginal(self.wh, dt.date(2026, 12, 3), account='A1')['bands'][0]['total'], 1.102-0.13+0.2)
         title, body = policy.message({'progress': p, 'alerts': [{'day': '2026-12-02', 'text': '包月费单票上涨 0.025 元'}]})
         self.assertIn('提醒', title); self.assertIn('闲置费', body); self.assertIn('包月费', body)

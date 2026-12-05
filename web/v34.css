@@ -603,3 +603,14 @@ table.list tr.sel td{background:color-mix(in srgb,var(--accent) 10%,transparent)
 @media (max-width:560px){.pfp-wf{grid-template-columns:96px minmax(0,1fr) 60px;font-size:12px}}
 .pfp-chart{overflow-x:auto;-webkit-overflow-scrolling:touch}
 @media (max-width:760px){.pfp-chart .pfp-svg{min-width:680px}}
+/* 三条线报价（3.18.0） */
+.lnp{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:12px 0;background:var(--panel)}
+.ln-head{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.ln-head h3{margin:0;font-size:15px}
+.ln-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
+@media (max-width:900px){.ln-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ln-card{border:1px solid var(--line);border-top:4px solid var(--c);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.ln-card span{font-size:12px;color:var(--ink3)}.ln-card b{font-size:22px}.ln-card i{font-style:normal;font-size:12px;color:var(--ink2)}
+.ln-wf{grid-template-columns:minmax(140px,260px) minmax(0,1fr) 64px}
+
+.ln-grid{display:grid;gap:12px}.ln-strat td:first-child{white-space:nowrap}
+@media (max-width:560px){.ln-wf{grid-template-columns:120px minmax(40px,1fr) 56px;font-size:12px}}

@@ -158,7 +158,10 @@ def marginal(wh, today=None, account=None, daily=None):
         return parts
     points = [0.5, 1.0, 1.2, 1.5, 2.0, 3.0, 5.0]
     idle = sum(x['perTicket'] for x in p.get('idle') or [] if x['shortfall'] > 0)
-    return {'asOf': p['asOf'], 'dailyTickets': n, 'puhuiTier': tier, 'idleExtra': idle,
+    return {'asOf': p['asOf'], 'dailyTickets': n, 'avgDaily': p.get('avgDaily'), 'puhuiTier': tier, 'idleExtra': idle,
+            'tiers': [{'lo': t['lo'], 'hi': t['hi'], 'rate': t['rate']} for t in rule['puhui']],
+            'idle': [{'target': x['target'], 'shortfall': x['shortfall'], 'perTicket': x['perTicket'], 'avgDaily': x['avgDaily'], 'penalty': x['penalty']} for x in p.get('idle') or []],
+            'daysLeft': p['daysInMonth'] - p['days'], 'month': p['month'],
             'bands': [{'w': w, 'parts': [{'name': k, 'amount': v} for k, v in at(w)], 'total': round(sum(v for _, v in at(w)), 4)} for w in points]}
 
 
