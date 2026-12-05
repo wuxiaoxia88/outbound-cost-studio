@@ -24,6 +24,7 @@ class FakeWarehouse:
 # 每天：甲 400 票 1.2kg 发江苏，赚钱；乙 前 24 天 400 票、最后 7 天 100 票，0.8kg 发四川，亏钱。
 A = dict(prov='江苏', w=1.2, inc=3.0, base=2.0, pol=-1.7)      # 成本 2.0+1.05+0.08-1.7+0.3 = 1.73
 B = dict(prov='四川', w=0.8, inc=2.0, base=2.5, pol=-1.0)      # 成本 2.93
+C = dict(prov='新疆', w=1.2, inc=3.0, base=1.0, pol=0.0, biz='非关系网点的件')   # 直联分润件，成本 2.43
 DAYS = [dt.date(2026, 11, 1)+dt.timedelta(days=k) for k in range(31)]
 
 
@@ -31,8 +32,8 @@ def write_cube(root):
     con = duckdb.connect()
     for i, d in enumerate(DAYS):
         rows = []
-        for name, x, n in (('甲', A, 400), ('乙', B, 400 if i < 24 else 100)):
-            rows.append(f"(DATE '{d}', '直营客户', '{name}', '{name}', '{name}', '{x['prov']}省', '本网点的件', {x['w']}, {n}, {n}, {x['inc']*n}, {x['base']*n}, 0, 0, {0.1*n}, "
+        for name, x, n in (('甲', A, 400), ('乙', B, 400 if i < 24 else 100), ('丙', C, 400)):
+            rows.append(f"(DATE '{d}', '直营客户', '{name}', '{name}', '{name}', '{x['prov']}省', '{x.get('biz', '本网点的件')}', {x['w']}, {n}, {n}, {x['inc']*n}, {x['base']*n}, 0, 0, {0.1*n}, "
                         f"{1.05*n}, {0.08*n}, {0.08*n}, {x['pol']*n}, {x['pol']*n}, 0, 0, {x['w']*n})")
         con.execute(f"""COPY (SELECT day, t, l1, l2, l3, prov, biz, CAST(wcell AS DECIMAL(6,1)) wcell, n, m, inc, base, otr, odp, owf, bb, zc, zf, pol, bfp, tfp, hq, wt
             FROM (VALUES {','.join(rows)}) v(day, t, l1, l2, l3, prov, biz, wcell, n, m, inc, base, otr, odp, owf, bb, zc, zf, pol, bfp, tfp, hq, wt))
@@ -66,6 +67,14 @@ class Profile(unittest.TestCase):
         self.assertEqual(keys[:2], ['loss', 'drop']); self.assertAlmostEqual(b['signals']['trend'], 100/400)
         self.assertEqual([x['prov'] for x in b['signals']['lossProvs']], ['四川'])
         self.assertAlmostEqual(b['signals']['lossProvShare'], 1)
+
+    def test_baseline_is_same_parcel_type(self):
+        c = self.get('丙', biz='nodirect')                     # 非关系网点件只和同类件比，不和本网点的件比
+        self.assertEqual(c['base']['biz'], ['非关系网点的件']); self.assertAlmostEqual(c['base']['mix'][0]['share'], 1)
+        self.assertAlmostEqual(c['site']['cost1'], 2.43, places=6); self.assertEqual(c['site']['n'], 400*31)
+        for k in ('weight', 'flow', 'policy', 'other'): self.assertAlmostEqual(c['eff'][k], 0, places=6)
+        a = self.get('甲', biz='nodirect')                     # 本网点客户的基准不受非关系网点件影响
+        self.assertEqual(a['base']['biz'], ['本网点的件']); self.assertAlmostEqual(a['site']['cost1'], self.get('甲')['site']['cost1'], places=9)
 
     def test_monthly_fee_mode_and_errors(self):
         self.assertAlmostEqual(self.get('甲', zc='none')['cost1'], 1.65, places=6)

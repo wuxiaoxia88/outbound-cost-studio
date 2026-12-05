@@ -4,7 +4,7 @@ const ctx={document:{addEventListener(){}},localStorage:{getItem(){return '{}'},
 vm.createContext(ctx);
 const core=fs.readFileSync(path.join(__dirname,'../web/v34-core.js'),'utf8').split('\n').slice(3,8).join('\n');   // esc/fmt/int/pct/signed
 vm.runInContext(core+"\nconst btn=(t,a='')=>`<button class=\"btn\" ${a}>${t}</button>`;\n"+fs.readFileSync(path.join(__dirname,'../web/v34-profit.js'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'../web/v34-profile.js'),'utf8')
-  +';this.PF=PF;this.PFP=PFP;this.pfpWhy=pfpWhy;this.pfpRisk=pfpRisk;this.pfpTags=pfpTags;this.pfpHtml=pfpHtml;this.pfpShort=pfpShort',ctx);
+  +';this.pfpRef=pfpRef;this.PF=PF;this.PFP=PFP;this.pfpWhy=pfpWhy;this.pfpRisk=pfpRisk;this.pfpTags=pfpTags;this.pfpHtml=pfpHtml;this.pfpShort=pfpShort',ctx);
 const days=Array.from({length:30},(_,i)=>({day:`2026-11-${String(i+1).padStart(2,'0')}`,n:i<23?400:100,inc:i<23?800:200,cost:i<23?1100:290,wt:i<23?320:80}));
 const P={name:'乙',from:'2026-11-01',to:'2026-11-30',days:30,n:9900,daily1:330,inc1:2,cost1:2.93,pol1:-1,w:0.8,
   site:{n:20000,inc1:2.6,cost1:2.3,pol1:-1.2,w:1.0,hist:[]},eff:{weight:-0.2,flow:0.6,policy:0.12,other:0.01},risk:{w01:0.05,heavy5:0.1},
@@ -28,4 +28,9 @@ test('整页渲染',()=>{
   ctx.PF.zc='ticket';ctx.PF.biz='own';ctx.PFP.name='乙';ctx.PFP.data=P;
   const h=ctx.pfpHtml();for(const s of ['客户画像 · 乙','为什么和网点平均不一样','重量分布','每 0.1kg 的单票利润','亏损省份','风险提示与报价建议','每天票数（近 30 天）','按月趋势','data-pfpback'])assert.ok(h.includes(s),s);
   ctx.PFP.data=null;ctx.PFP.error='所选日期内没有「乙」的票';assert.match(ctx.pfpHtml(),/role="alert"/);ctx.PFP.error=null;
+});
+
+test('画像对比基准：非关系网点件叫同类件', ()=>{
+  assert.equal(ctx.pfpRef({base:{biz:['本网点的件']}}),'网点');assert.equal(ctx.pfpRef({}),'网点');
+  assert.equal(ctx.pfpRef({base:{biz:['非关系网点的件']}}),'同类件');
 });

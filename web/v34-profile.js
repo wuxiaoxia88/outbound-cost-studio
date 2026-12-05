@@ -22,11 +22,11 @@ function pfpTags(p){const s=p.signals;return s.tags.map(t=>{
 
 // 成本拆解的文字解释
 function pfpWhy(p){const e=p.eff,s=p.signals,out=[];
-  if(Math.abs(e.weight)>=0.05)out.push(`重量结构让每票成本${e.weight>0?'高':'低'} ${f3(Math.abs(e.weight))} 元（均重 ${fmt(p.w,2)}kg，网点 ${fmt(p.site.w,2)}kg${s.s115>=0.3?`；1~1.5kg 占 ${pct(s.s115)}，这段面单政策返得多`:''}${s.s15>=0.1?`；1.5kg 以上占 ${pct(s.s15)}`:''}）。`);
+  if(Math.abs(e.weight)>=0.05)out.push(`重量结构让每票成本${e.weight>0?'高':'低'} ${f3(Math.abs(e.weight))} 元（均重 ${fmt(p.w,2)}kg，${pfpRef(p)} ${fmt(p.site.w,2)}kg${s.s115>=0.3?`；1~1.5kg 占 ${pct(s.s115)}，这段面单政策返得多`:''}${s.s15>=0.1?`；1.5kg 以上占 ${pct(s.s15)}`:''}）。`);
   if(Math.abs(e.flow)>=0.05)out.push(`流向结构让每票成本${e.flow>0?'高':'低'} ${f3(Math.abs(e.flow))} 元（同样的重量，发往的省份${e.flow>0?'更贵':'更便宜'}）。`);
-  if(Math.abs(e.policy)>=0.05)out.push(`专属政策：同样的省份和重量，这个客户的政策${e.policy<0?'多返':'少返'} ${f3(Math.abs(e.policy))} 元/票。测算和报价要用本客户自己的政策，不能用网点平均。`);
-  if(Math.abs(e.other)>=0.05)out.push(`其他 ${signed(e.other)}：同一格子里中转费、派费和网点平均不同（多见于 5kg 以上的大件或特殊件）。`);
-  if(!out.length)out.push('各项和网点平均都很接近（差都在 0.05 元以内），可以直接参考网点成本报价。');
+  if(Math.abs(e.policy)>=0.05)out.push(`专属政策：同样的省份和重量，这个客户的政策${e.policy<0?'多返':'少返'} ${f3(Math.abs(e.policy))} 元/票。测算和报价要用本客户自己的政策，不能用${pfpRef(p)}平均。`);
+  if(Math.abs(e.other)>=0.05)out.push(`其他 ${signed(e.other)}：同一格子里中转费、派费和${pfpRef(p)}平均不同（多见于 5kg 以上的大件或特殊件）。`);
+  if(!out.length)out.push(`各项和${pfpRef(p)}平均都很接近（差都在 0.05 元以内），可以直接参考${pfpRef(p)}成本报价。`);
   return out}
 
 // 重量分布的文字
@@ -73,7 +73,10 @@ function pfpLine(days,ref){const W=1000,H=170,pl=56,pr=10,pt=12,pb=22,iw=W-pl-pr
   if(days.length){const i=days.length-1;s+=`<circle cx="${X(i)}" cy="${Y(ys[i])}" r="4" class="pfp-dot"/>`}
   return s+'</svg></div>'}
 
-function pfpWaterfall(p){const steps=[['网点平均',p.site.cost1,1],['重量结构',p.eff.weight],['流向结构',p.eff.flow],['专属政策',p.eff.policy],['其他（同格子费用差）',p.eff.other],['这个客户',p.cost1,1]];
+// 对比基准：和这个客户同件类型的件。只有本网点的件时叫「网点」，否则叫「同类件」。
+function pfpRef(p){const b=(p.base&&p.base.biz)||[];return !b.length||(b.length===1&&b[0]==='本网点的件')?'网点':'同类件'}
+function pfpBaseNote(p){return pfpRef(p)==='网点'?'':`对比基准：同为「${p.base.biz.map(esc).join('、')}」的 ${int(p.site.n)} 票（含这个客户）。`}
+function pfpWaterfall(p){const steps=[[pfpRef(p)+'平均',p.site.cost1,1],['重量结构',p.eff.weight],['流向结构',p.eff.flow],['专属政策',p.eff.policy],['其他（同格子费用差）',p.eff.other],['这个客户',p.cost1,1]];
   let run=0;const pts=steps.map(([k,v,base])=>{if(base){run=v;return [k,0,v,v,1]}const a=run;run+=v;return [k,a,run,v,0]});
   const vals=pts.flatMap(x=>x[4]?[x[2]]:[x[1],x[2]]),lo=Math.min(...vals)-0.15,hi=Math.max(...vals)+0.05,X=v=>(Math.max(v,lo)-lo)/(hi-lo)*100;
   return `<div class="pfp-wf">${pts.map(([k,a,b,v,base])=>{const l=X(Math.min(a,b)),w=Math.max(X(Math.max(a,b))-l,0.6);
@@ -91,9 +94,9 @@ function pfpHtml(){const head=`<section class="panel pfp-head"><div class="panel
   const tipW=w=>{const h=hw(w);return h?`${pfpLab(w)}：${int(h.n)} 票（${pct(h.n/p.n)}）；实收 ${f3(h.inc1)}，成本 ${f3(h.cost1)}，利润 ${signed(h.inc1-h.cost1)}`:`${pfpLab(w)}：0 票`};
   const before=s.before;
   return head+`<div class="pfp-tags">${pfpTags(p)}</div>
-  <section class="kpis pf-kpis pfp-kpis">${k('日均票数',int(p.daily1),'')}${k('均重 kg',fmt(p.w,2),'网点 '+fmt(p.site.w,2))}${k('单票实收',f3(p.inc1),'网点 '+f3(p.site.inc1))}${k('单票真实成本',f3(p.cost1),'网点 '+f3(p.site.cost1))}
+  <section class="kpis pf-kpis pfp-kpis">${k('日均票数',int(p.daily1),'')}${k('均重 kg',fmt(p.w,2),pfpRef(p)+' '+fmt(p.site.w,2))}${k('单票实收',f3(p.inc1),pfpRef(p)+' '+f3(p.site.inc1))}${k('单票真实成本',f3(p.cost1),pfpRef(p)+' '+f3(p.site.cost1))}
    ${k('单票利润',signed(net),'月利润约 '+int(net*p.daily1*30),pfCls(net))}${k('1~1.5kg 占比',pct(s.s115),'1.5kg 以上 '+pct(s.s15))}</section>
-  <section class="panel"><div class="panel-head"><h2>为什么和网点平均不一样</h2><span class="hint">从网点平均单票成本出发，按重量结构 → 流向结构 → 专属政策 → 其他，逐项拆到这个客户</span></div>${pfpWaterfall(p)}${ul(pfpWhy(p))}</section>
+  <section class="panel"><div class="panel-head"><h2>为什么和${pfpRef(p)}平均不一样</h2><span class="hint">${pfpBaseNote(p)}从${pfpRef(p)}平均单票成本出发，按重量结构 → 流向结构 → 专属政策 → 其他，逐项拆到这个客户</span></div>${pfpWaterfall(p)}${ul(pfpWhy(p))}</section>
   <section class="panel"><div class="panel-head"><h2>重量分布（每 0.1kg）</h2><span class="hint">柱子 = 这一格占客户票数的比例；虚线是政策断崖 1.0 / 1.5 / 2.0 / 3.0kg；鼠标停在柱子上看明细</span></div>
    ${pfpBars(cells,w=>{const h=hw(w);return h?h.n/p.n:0},{label:'重量分布',fmt:v=>pct(v),cls:()=>'pfp-b',tip:tipW})}
    <h3 class="pfp-h3">每 0.1kg 的单票利润 <span class="hint">绿色赚、红色亏；票数少于 30 的格子不画</span></h3>
@@ -101,7 +104,7 @@ function pfpHtml(){const head=`<section class="panel pfp-head"><div class="panel
    ${ul(pfpHistSay(p))||'<p class="hint">重量分布没有明显的断崖风险。</p>'}</section>
   <section class="pf-grid">
    <div class="panel"><div class="panel-head"><h2>流向</h2><span class="hint">按区域；亏损省份 = 票数 ≥ 200 或占比 ≥ 1%，且单票利润为负</span></div>
-    <div class="tw"><table class="list"><thead><tr><th>区域</th><th>占比</th><th>网点占比</th><th>单票实收</th><th>单票成本</th><th>单票利润</th></tr></thead><tbody>
+    <div class="tw"><table class="list"><thead><tr><th>区域</th><th>占比</th><th>${pfpRef(p)}占比</th><th>单票实收</th><th>单票成本</th><th>单票利润</th></tr></thead><tbody>
     ${p.regions.map(r=>`<tr><td>${esc(r.region)}</td><td class="num">${pct(r.share)}</td><td class="num hint">${pct(r.siteShare)}</td><td class="num">${f3(r.inc1)}</td><td class="num">${f3(r.cost1)}</td><td class="num ${pfCls(r.inc1-r.cost1)}">${signed(r.inc1-r.cost1)}</td></tr>`).join('')}</tbody></table></div>
     ${s.lossProvs.length?`<table class="list pfp-loss"><thead><tr><th>亏损省份</th><th>占比</th><th>单票利润</th><th>月亏</th></tr></thead><tbody>${s.lossProvs.map(x=>`<tr><td>${esc(pfpShort(x.prov))}</td><td class="num">${pct(x.n/p.n)}</td><td class="num up">${signed(x.inc1-x.cost1)}</td><td class="num up">${int((x.inc1-x.cost1)*x.n/p.days*30)}</td></tr>`).join('')}</tbody></table>`:'<p class="hint">没有票数较多的亏损省份。</p>'}</div>
    <div class="panel"><div class="panel-head"><h2>风险提示与报价建议</h2><span class="hint">按这个客户自己的省份 × 0.1kg 结构计算</span></div>${ul(pfpRisk(p))}</div></section>

@@ -18,6 +18,7 @@ NEAR_CLIFF = 0.08
 POLICY_DEV = 0.05
 CELL_MIN, SITE_CELL_MIN, HEAVY_MIN = 30, 50, 200
 WATCH_MIN_DAILY, WATCH_MAX = 300, 5
+BASE_SHARE = 0.1       # 对比基准：只取占这个客户票数 ≥ 10% 的件类型（2026-12-05：非关系网点件要和同类件比）
 REGION = {'华东': ['上海', '江苏', '浙江', '安徽'], '华南': ['广东', '福建', '广西', '海南'],
           '华北': ['北京', '天津', '河北', '山西', '内蒙古', '山东'], '华中': ['河南', '湖北', '湖南', '江西'],
           '西南': ['四川', '重庆', '云南', '贵州', '西藏'], '西北': ['陕西', '甘肃', '宁夏', '青海', '新疆'],
@@ -77,8 +78,12 @@ def profile(wh, req):
             cube = profit._cube(wh)
             join, jargs, _, _ = profit._joins(c, cube, wh, d0, b)
             where = ' AND '.join(['day BETWEEN ? AND ?']+scope)
-            cells = c.execute(f"""SELECT l1=? AS me, prov, {_w()} AS w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc, {_cost(zc)} AS cost,
-                   sum(pol)::DOUBLE pol, sum(wt)::DOUBLE wt FROM {cube} LEFT JOIN {join} WHERE {where} GROUP BY ALL""", [name]+jargs+[a, b]).fetchall()
+            mix = c.execute(f"SELECT biz, sum(n)::DOUBLE FROM {cube} WHERE {where} AND l1=? GROUP BY 1 ORDER BY 2 DESC", [a, b, name]).fetchall()
+            tot = sum(n for _, n in mix) or 1
+            base_biz = [k for k, n in mix if n/tot >= BASE_SHARE] or [k for k, _ in mix[:1]]
+            inb = 'biz IN (' + ','.join(profit.sql_str(k) for k in base_biz) + ')' if base_biz else 'false'
+            cells = c.execute(f"""SELECT l1=? AS me, {inb} AS inb, prov, {_w()} AS w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc, {_cost(zc)} AS cost,
+                   sum(pol)::DOUBLE pol, sum(wt)::DOUBLE wt FROM {cube} LEFT JOIN {join} WHERE {where} AND (l1=? OR {inb}) GROUP BY ALL""", [name]+jargs+[a, b, name]).fetchall()
             daily = c.execute(f"""SELECT day, sum(n)::DOUBLE, sum(inc)::DOUBLE, {_cost(zc)}, sum(wt)::DOUBLE FROM {cube} LEFT JOIN {join}
                    WHERE {' AND '.join(['day BETWEEN ? AND ?', 'l1=?']+scope)} GROUP BY 1""", jargs+[d0, b, name]).fetchall()
             present = [r[0] for r in c.execute(f"SELECT DISTINCT day FROM {cube} WHERE day BETWEEN ? AND ? ORDER BY 1", [d0, b]).fetchall()]
@@ -92,6 +97,7 @@ def profile(wh, req):
     if not mine: raise ValueError(f'所选日期内没有「{name}」的票')
     days = len({d for d in present if a <= d <= b}) or 1
     out = build(cells, days)
+    out['base'] = {'biz': base_biz, 'mix': [{'biz': k, 'n': n, 'share': n/tot} for k, n in mix]}
     dmap = {r[0]: r for r in daily}
     out['daily'] = [{'day': str(d), 'n': dmap[d][1] if d in dmap else 0, 'inc': dmap[d][2] if d in dmap else 0,
                      'cost': dmap[d][3] if d in dmap else 0, 'wt': dmap[d][4] if d in dmap else 0} for d in present]
@@ -103,14 +109,16 @@ def profile(wh, req):
 
 
 def build(cells, days):
-    """cells: (是否本客户, 省, 重量格, n, inc, cost, pol, wt)。算网点参考、客户分布、成本拆解和风险。"""
+    """cells: (是否本客户, 是否进对比基准, 省, 重量格, n, inc, cost, pol, wt)。
+    对比基准 = 同件类型的全部件（含本客户）；算基准参考、客户分布、成本拆解和风险。"""
     S = {'n': 0, 'inc': 0, 'cost': 0, 'pol': 0, 'wt': 0}; sw, spw, sp = {}, {}, {}
     C = {'n': 0, 'inc': 0, 'cost': 0, 'pol': 0, 'wt': 0}; cw, cp, cpw = {}, {}, []
-    for me, p, w, n, inc, cost, pol, wt in cells:
+    for me, inb, p, w, n, inc, cost, pol, wt in cells:
         p = short(p); w = round(w, 1)
-        for k, v in (('n', n), ('inc', inc), ('cost', cost), ('pol', pol), ('wt', wt)): S[k] += v
-        for key, d in ((w, sw), ((p, w), spw), (p, sp)):
-            x = d.setdefault(key, [0, 0, 0, 0]); x[0] += n; x[1] += cost; x[2] += inc; x[3] += pol
+        if inb:
+            for k, v in (('n', n), ('inc', inc), ('cost', cost), ('pol', pol), ('wt', wt)): S[k] += v
+            for key, d in ((w, sw), ((p, w), spw), (p, sp)):
+                x = d.setdefault(key, [0, 0, 0, 0]); x[0] += n; x[1] += cost; x[2] += inc; x[3] += pol
         if me:
             for k, v in (('n', n), ('inc', inc), ('cost', cost), ('pol', pol), ('wt', wt)): C[k] += v
             x = cw.setdefault(w, [0, 0, 0]); x[0] += n; x[1] += inc; x[2] += cost
