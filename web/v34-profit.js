@@ -34,7 +34,7 @@ async function pfLoad(){const g=++PF.seq;PF.loading=true;PF.error=null;render();
   try{if(!PF.params)PF.params=await api('profit/params');
     if(!PF.status){PF.status=await api('profit/status');if(!PF.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');pfDefaultPreset()}
     const d=await api('profit/customers',{from:PF.from,to:PF.to,biz:PF.biz});if(g!==PF.seq)return;
-    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix();pfLoadPolicy();if(PFP.name)pfpLoad()}
+    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix();pfLoadPolicy();rcLoad();if(PFP.name)pfpLoad()}
   catch(e){if(g!==PF.seq)return;PF.loading=false;PF.error=e.message;render()}}
 async function pfLoadPolicy(){if(PF.policy)return;try{PF.policy=await api('policy/status');pfRefresh()}catch(e){PF.policy={error:e.message}}}
 // 政策进度：普惠档位、按基数奖罚、闲置费指标、到期与变化提醒，以及新增一票的边际政策。
@@ -73,7 +73,7 @@ function pfBodyHtml(){
   const days=PF.data.days||1,all=pfCalc(list.reduce(pfAdd,{}));
   const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{key:r.l1,t:r.t};pfAdd(a,r);L1.set(r.l1,a)}
   const cust=[...L1.values()].map(a=>({...pfCalc(a),key:a.key,t:a.t,day:a.n/days}));
-  return pfNotes(all)+pfPolicy()+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
+  return pfNotes(all)+pfPolicy()+rcPanel()+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
 }
 // 只重画结果区：筛选栏（含正在输入的搜索框）保持不动，避免打断中文输入法。
 function pfRefresh(){const b=document.getElementById('pfBody');if(!b||!PF.data){render();return}

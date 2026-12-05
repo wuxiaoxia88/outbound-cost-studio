@@ -16,7 +16,7 @@ import time
 
 SHIP_RECHECK_DAYS = 45      # 出港库版本变化时，只重算最近 45 天（出港复核与巡检窗口内）
 WEIGHT_CAP = 30             # 0.1kg 格子上限，超过归入 30.1
-CUBE_SCHEMA = 3             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；变化时全部重算
+CUBE_SCHEMA = 4             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；4 = 无账单件中转再减出车费；变化时全部重算
 SCOPES = {'all': None, 'nodirect': "coalesce(biz,'') NOT IN ('集团直链件','散件直链件')", 'own': "biz='本网点的件'"}   # 件范围
 MEASURES = ('n', 'm', 'inc', 'base', 'otr', 'odp', 'owf', 'bb', 'zc', 'zf', 'pol', 'bfp', 'tfp', 'hq', 'wt')
 _lock = threading.Lock()
@@ -59,6 +59,7 @@ def build_day(c, wh, day, src):
     """单日立方体：盈亏明细左连出港账单（同运单多行按补收合计），写 cube/day.parquet。"""
     target = home(wh)/'cube'/f'{day}.parquet'; target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name+'.tmp')
+    out_car = 'coalesce(zcOutcarFee,0)' if 'zcOutcarFee' in {r[0] for r in c.execute(f"DESCRIBE SELECT * FROM read_parquet({sql_str(src)})").fetchall()} else '0'
     c.execute(f"""COPY (
       WITH p AS (SELECT * FROM read_parquet({sql_str(src)})),
       s AS (SELECT waybill, sum(transit) tr, sum(dispatch) dp, sum(waybill_fee) wf, max(weight) FILTER (WHERE state=1) w
@@ -70,7 +71,7 @@ def build_day(c, wh, day, src):
              CAST(CASE WHEN w<=0 THEN 0 WHEN w>{WEIGHT_CAP} THEN {WEIGHT_CAP}+0.1 ELSE ceil(w*10)/10 END AS DECIMAL(6,1)) AS wcell,
              count(*) AS n, count(*) FILTER (WHERE matched) AS m,
              sum(totalIncome-coalesce(valueAddedFeeIncome,0)) AS inc,
-             sum(CASE WHEN matched THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)+coalesce(deliveryFeeCost,0) END) AS base,
+             sum(CASE WHEN matched THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)-{out_car}+coalesce(deliveryFeeCost,0) END) AS base,   -- 出港中转 = 总部中转 − 包月费 − 出车费
              sum(CASE WHEN matched THEN tr END) AS otr, sum(CASE WHEN matched THEN dp END) AS odp, sum(CASE WHEN matched THEN wf END) AS owf,
              sum(buyBillFeeCost) AS bb, sum(zcByFee) AS zc, sum(zcByFeeFlow) AS zf, sum(policyFee) AS pol,
              sum(billFineFeePolicy) AS bfp, sum(transitFeePolicy) AS tfp, sum(totalCost-coalesce(valueAddedFeeCost,0)) AS hq, sum(w) AS wt
@@ -101,6 +102,9 @@ def refresh(wh, days=None, today=None):
                 _save_state(wh, state)
                 build_policy(c, wh)                        # 成本分析用的逐票面单政策（明细未变则跳过）
                 result = {'state': 'done', 'rebuilt': len(todo), 'seconds': round(time.monotonic()-t, 1)}
+                from v2 import recon
+                try: recon.build(c, wh)                    # 两套数据逐日对账（只重算有变化的日期）
+                except Exception as ex: result['recon'] = f'对账失败：{ex}'
                 _job.clear(); _job.update(result, finished=dt.datetime.now().isoformat(timespec='seconds'))
                 return result
             finally: c.close()

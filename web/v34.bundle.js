@@ -767,7 +767,7 @@ async function pfLoad(){const g=++PF.seq;PF.loading=true;PF.error=null;render();
   try{if(!PF.params)PF.params=await api('profit/params');
     if(!PF.status){PF.status=await api('profit/status');if(!PF.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');pfDefaultPreset()}
     const d=await api('profit/customers',{from:PF.from,to:PF.to,biz:PF.biz});if(g!==PF.seq)return;
-    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix();pfLoadPolicy();if(PFP.name)pfpLoad()}
+    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix();pfLoadPolicy();rcLoad();if(PFP.name)pfpLoad()}
   catch(e){if(g!==PF.seq)return;PF.loading=false;PF.error=e.message;render()}}
 async function pfLoadPolicy(){if(PF.policy)return;try{PF.policy=await api('policy/status');pfRefresh()}catch(e){PF.policy={error:e.message}}}
 // 政策进度：普惠档位、按基数奖罚、闲置费指标、到期与变化提醒，以及新增一票的边际政策。
@@ -806,7 +806,7 @@ function pfBodyHtml(){
   const days=PF.data.days||1,all=pfCalc(list.reduce(pfAdd,{}));
   const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{key:r.l1,t:r.t};pfAdd(a,r);L1.set(r.l1,a)}
   const cust=[...L1.values()].map(a=>({...pfCalc(a),key:a.key,t:a.t,day:a.n/days}));
-  return pfNotes(all)+pfPolicy()+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
+  return pfNotes(all)+pfPolicy()+rcPanel()+pfKpis(all,days)+`<section class="pf-grid">${pfTierPanel(cust,all)}${pfMix(list)}</section>`+pfCustomers(list,cust,days)+pfMatrix();
 }
 // 只重画结果区：筛选栏（含正在输入的搜索框）保持不动，避免打断中文输入法。
 function pfRefresh(){const b=document.getElementById('pfBody');if(!b||!PF.data){render();return}
@@ -1098,6 +1098,33 @@ function pfpHtml(){const head=`<section class="panel pfp-head"><div class="panel
   <section class="panel"><div class="panel-head"><h2>每天票数（近 ${p.daily.length} 天）</h2><span class="hint">总部明细滞后 3 天；虚线 = 前 23 天日均</span></div>${pfpLine(p.daily,before)}</section>
   <section class="panel"><div class="panel-head"><h2>按月趋势</h2><span class="hint">全部有数据的月份；当月未完、政策未回算时仅供参考</span></div><div class="tw"><table class="list"><thead><tr><th>月份</th><th>天数</th><th>日均票数</th><th>均重</th><th>1~1.5kg</th><th>1.5kg 以上</th><th>单票实收</th><th>单票成本</th><th>其中政策</th><th>单票利润</th><th>月利润</th></tr></thead><tbody>
    ${p.months.map(m=>`<tr><td>${esc(m.month)}</td><td class="num">${m.days}</td><td class="num">${int(m.n/m.days)}</td><td class="num">${fmt(m.w,2)}</td><td class="num">${pct(m.s115)}</td><td class="num">${pct(m.s15)}</td><td class="num">${f3(m.inc1)}</td><td class="num">${f3(m.cost1)}</td><td class="num">${f3(m.pol1)}</td><td class="num ${pfCls(m.inc1-m.cost1)}">${signed(m.inc1-m.cost1)}</td><td class="num ${pfCls(m.inc1-m.cost1)}">${int((m.inc1-m.cost1)*m.n)}</td></tr>`).join('')}</tbody></table></div></section>`}
+
+;
+// v34-recon.js
+'use strict';
+// 两套数据逐日对账（利润页）：出港账单 × 总部盈亏明细，差异按原因分类；超过阈值标红，可下载运单清单。
+const RC={data:null,loading:false,error:null};
+async function rcLoad(){if(RC.data||RC.loading)return;RC.loading=true;
+  try{RC.data=await api('profit/recon')}catch(e){RC.error=e.message}RC.loading=false;pfRefresh()}
+const RC_KIND={hqOnly:'总部有出港无',shipOnly:'出港有总部无',unexp:'说不清的中转费差额',dp:'派费不一致',heavy:'出港重量更重',vas:'拦截退改多扣中转费'};
+function rcPanel(){const d=RC.data;if(RC.error)return `<section class="panel"><p class="hint">对账未读取：${esc(RC.error)}</p></section>`;
+  if(!d)return '';if(!d.rows.length)return `<section class="panel"><div class="panel-head"><h2>两套数据对账</h2></div><p class="hint">还没有对账结果：盈亏明细重算后自动生成。</p></section>`;
+  const rows=d.rows,sum=k=>rows.reduce((s,r)=>s+(r[k]||0),0),own=sum('own'),bad=rows.filter(r=>r.flags.length),last=rows[rows.length-1];
+  const chip=(l,v,s,cls='')=>`<div class="kpi"><span class="k">${l}</span><span class="v num ${cls}">${v}</span><span class="s">${s}</span></div>`;
+  const cell=(r,k,v,f)=>{const on=r.flags.includes(f);return `<td class="num ${on?'up':''}">${v}${on||(k&&(r[k]||0)>0&&f==='unexp')?` <button class="linkish hint" data-rcdl="${r.day}|${f}" title="下载运单清单">⤓</button>`:''}</td>`};
+  const L=d.limits;
+  return `<section class="panel rc"><details ${last.flags.length?'open':''}><summary class="panel-head"><h2>两套数据对账</h2><span class="hint">出港账单 × 总部盈亏明细，近 ${rows.length} 个明细日；${last.flags.length?`<b class="up">${esc(last.day)} 有 ${last.flags.length} 项超过阈值</b>`:`${esc(last.day)} 正常`}；点开看每日明细</span></summary>
+   <section class="kpis pf-kpis">${chip('票数对得上',pct(own?1-sum('hqOnly')/own:1,2),`总部有出港无 ${int(sum('hqOnly'))} 票；出港有总部无 ${int(sum('shipOnly'))} 票`)}
+    ${chip('拦截/退改多扣中转费',int(sum('vasAmt'))+' 元',`${int(sum('vasN'))} 票；网点自己承担，已计入成本`)}${chip('出港重量更重多扣',int(sum('heavyAmt'))+' 元',`${int(sum('heavyN'))} 票；重量以出港账单为准`)}
+    ${chip('说不清的差额',int(sum('unexpAmt'))+' 元',`${int(sum('unexpN'))} 票`)}${chip('超过阈值的天数',bad.length+' 天','',bad.length?'up':'')}</section>
+   <p class="hint">口径：出港中转费 = 总部中转费 − 包月费 − 出车费。提醒阈值：总部有出港无 > ${L.hqOnly} 票、出港有总部无 > ${L.shipOnly} 票、说不清 > ${L.unexpN} 票或 > ${L.unexpAmt} 元、派费不一致 > ${L.dpAmt} 元或 > ${pct(L.dpShare,0)}、出港更重多扣 > ${L.heavyAmt} 元、拦截退改多扣超过前 7 天中位数 ${L.vasRatio} 倍；超过时进每日 Bark。⤓ 下载当天该类运单。</p>
+   <div class="tw pf-scroll" style="max-height:420px"><table class="list"><thead><tr><th>日期</th><th>本网点件</th><th>总部有出港无</th><th>出港有总部无</th><th>拦截/退改 票</th><th>多扣中转</th><th>出港更重 票</th><th>多扣中转</th><th>说不清 票</th><th>金额</th><th>派费不一致 票</th><th>金额</th><th>状态</th></tr></thead><tbody>
+   ${rows.slice().reverse().map(r=>`<tr><td>${esc(r.day)}</td><td class="num">${int(r.own)}</td>${cell(r,'hqOnly',int(r.hqOnly),'hqOnly')}${cell(r,'shipOnly',int(r.shipOnly),'shipOnly')}<td class="num">${int(r.vasN)}</td>${cell(r,'',int(r.vasAmt),'vas')}
+    <td class="num">${int(r.heavyN)}</td>${cell(r,'',int(r.heavyAmt),'heavy')}${cell(r,'unexpN',int(r.unexpN),'unexp')}<td class="num ${r.flags.includes('unexp')?'up':''}">${int(r.unexpAmt)}</td>${cell(r,'',int(r.dpN),'dp')}<td class="num ${r.flags.includes('dp')?'up':''}">${int(r.dpAmt)}</td>
+    <td>${r.flags.length?`<span class="badge up" title="${esc(r.flags.map(f=>RC_KIND[f]).join('、'))}">提醒</span>`:'<span class="badge down">正常</span>'}</td></tr>`).join('')}</tbody></table></div></details></section>`}
+async function rcDownload(day,kind){try{const d=await api('profit/recon/waybills',{day,kind});if(!d.rows.length){toast('这一天没有这类运单');return}
+  pfDownload([{name:RC_KIND[kind].slice(0,31),headers:d.headers,rows:d.rows}],`对账_${day}_${RC_KIND[kind]}.xlsx`)}catch(e){toast(e.message)}}
+document.addEventListener('click',e=>{if(st.page!=='profit')return;const t=e.target.closest('[data-rcdl]');if(!t)return;e.preventDefault();const [day,kind]=t.dataset.rcdl.split('|');rcDownload(day,kind)});
 
 ;
 // v34-cquote.js
