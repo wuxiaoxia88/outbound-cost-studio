@@ -583,3 +583,23 @@ table.list tr.sel td{background:color-mix(in srgb,var(--accent) 10%,transparent)
 .cq-weak{color:var(--muted,#999);text-decoration:underline dotted}
 .sim-row.covered{opacity:.62}
 .sim-row.covered .switch{cursor:not-allowed}
+/* 客户画像（3.17.0） */
+.pfp-head .panel-head{flex-wrap:wrap;gap:8px}.pfp-head .panel-head .hint{margin-left:auto}
+.pfp-tags{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.pfp-tag{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:3px 10px;font-size:13px}
+.pfp-tag.bad{border-color:var(--r2);color:var(--r2)}.pfp-tag.good{border-color:var(--g2);color:var(--g2)}.pfp-tag.warn{border-color:var(--warn);color:var(--warn)}
+.pfp-kpis{grid-template-columns:repeat(6,minmax(0,1fr));margin-bottom:16px}
+@media (max-width:1000px){.pfp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}@media (max-width:560px){.pfp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.pfp-say{margin:10px 0 0;padding:8px 10px 8px 28px;background:var(--accent-soft);border-radius:8px;font-size:13px;line-height:1.7}
+.pfp-wf{display:grid;grid-template-columns:150px minmax(0,1fr) 72px;gap:6px 10px;align-items:center;font-size:13px}
+.pfp-tr{position:relative;height:16px}.pfp-tr i{position:absolute;top:0;height:16px;border-radius:3px}
+.pfp-tr i.base{background:var(--accent)}.pfp-tr i.neg{background:var(--r2)}.pfp-tr i.pos{background:var(--g2)}
+.pfp-svg{display:block;width:100%;height:auto;overflow:visible}.pfp-svg text{fill:var(--ink3);font-size:11px}
+.pfp-grid{stroke:var(--line2)}.pfp-zero{stroke:var(--ink3)}.pfp-cliff{stroke:var(--warn);stroke-dasharray:4 3}.pfp-svg .pfp-cliftx{fill:var(--warn)}
+.pfp-b{fill:var(--accent)}.pfp-pos{fill:var(--g2)}.pfp-neg{fill:var(--r2)}
+.pfp-ref{stroke:var(--ink3);stroke-dasharray:5 4}.pfp-ln{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}.pfp-dot{fill:var(--accent);stroke:var(--panel);stroke-width:2}
+.pfp-h3{font-size:14px;margin:12px 0 4px}.pfp-h3 .hint{font-weight:400;font-size:12px;margin-left:6px}
+.pfp-loss{margin-top:10px}
+@media (max-width:560px){.pfp-wf{grid-template-columns:96px minmax(0,1fr) 60px;font-size:12px}}
+.pfp-chart{overflow-x:auto;-webkit-overflow-scrolling:touch}
+@media (max-width:760px){.pfp-chart .pfp-svg{min-width:680px}}

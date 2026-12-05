@@ -209,12 +209,18 @@ def alerts(wh, days=7):
     return out
 
 
+def watch(wh, today=None):
+    from . import profile
+    try: return profile.watchlist(wh, today)
+    except ValueError: return []
+
+
 def status(wh, today=None):
     r = rules(wh)
-    if not r: return {'rules': None}
+    if not r: return {'rules': None, 'watch': watch(wh, today)}
     try: al = alerts(wh)
     except ValueError: al = []
-    return {'progress': progress(wh, today), 'marginal': marginal(wh, today), 'alerts': al,
+    return {'progress': progress(wh, today), 'marginal': marginal(wh, today), 'alerts': al, 'watch': watch(wh, today),
             'rules': {'source': r.get('source'), 'imported': r.get('imported'), 'clauses': len(r.get('clauses') or [])}}
 
 
@@ -237,5 +243,7 @@ def message(st):
         warn = True; lines.append(f"⚠ {e['end']} 到期 {len(e['names'])} 项政策：{'、'.join(e['names'][:6])}{' 等' if len(e['names']) > 6 else ''}，请提前续办")
     for a in st.get('alerts') or []:
         warn = True; lines.append(f"⚠ {a['day'][5:]} {a['text']}")
+    for w in st.get('watch') or []:
+        warn = True; lines.append(f"⚠ 客户 {w['name']}（日均 {w['daily']:,.0f} 票）：{'；'.join(w['reasons'])}")
     title = f"瑞安二部政策{'提醒' if warn else '日报'} · {p.get('month', '')} 截至 {str(p.get('asOf', ''))[5:]}"
     return title, '\n'.join(lines) or '暂无政策数据'

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import analytics, analysis, imports, responses, profit, policy, quotes as cquotes
+from . import analytics, analysis, imports, responses, profit, policy, profile, quotes as cquotes
 from .store import Warehouse
 
 _warehouse = None
@@ -33,7 +33,7 @@ def _handle(h, method, data_dir):
     route = u.path[len('/api/v2/'):]
     try:
         h.safe()
-        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','profit/status','profit/params','policy/status','cquote/status','cquote/drafts'}, 'POST': {'profit/customers','profit/matrix','profit/refresh','profit/params','profit/export','cquote/check','cquote/customer','cquote/costs','cquote/drafts','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
+        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','profit/status','profit/params','policy/status','cquote/status','cquote/drafts'}, 'POST': {'profit/customers','profit/matrix','profit/profile','profit/refresh','profit/params','profit/export','cquote/check','cquote/customer','cquote/costs','cquote/drafts','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
         if route not in allowed.get(method,set()):
             return h.reply({'error': '未找到'},404) or True
         wh = warehouse(data_dir)
@@ -90,6 +90,7 @@ def _handle(h, method, data_dir):
             return h.reply(maintain(wh) if req.get('maintain') else backup(wh)) or True
         if route=='profit/customers':return h.reply(profit.customers(wh,req)) or True
         if route=='profit/matrix':return h.reply(profit.matrix(wh,req)) or True
+        if route=='profit/profile':return h.reply(profile.profile(wh,req)) or True
         if route=='profit/params':return h.reply(profit.save_params(wh,req)) or True
         if route=='cquote/check':return h.reply(cquotes.check(wh,req)) or True
         if route=='cquote/customer':return h.reply(cquotes.customer(wh,req)) or True

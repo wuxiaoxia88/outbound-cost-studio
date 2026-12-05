@@ -34,19 +34,21 @@ async function pfLoad(){const g=++PF.seq;PF.loading=true;PF.error=null;render();
   try{if(!PF.params)PF.params=await api('profit/params');
     if(!PF.status){PF.status=await api('profit/status');if(!PF.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');pfDefaultPreset()}
     const d=await api('profit/customers',{from:PF.from,to:PF.to,biz:PF.biz});if(g!==PF.seq)return;
-    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix();pfLoadPolicy()}
+    PF.data={...d,rows:d.rows.map(r=>Object.fromEntries(d.cols.map((c,i)=>[c,r[i]])))};PF.loading=false;render();pfLoadMatrix();pfLoadPolicy();if(PFP.name)pfpLoad()}
   catch(e){if(g!==PF.seq)return;PF.loading=false;PF.error=e.message;render()}}
 async function pfLoadPolicy(){if(PF.policy)return;try{PF.policy=await api('policy/status');pfRefresh()}catch(e){PF.policy={error:e.message}}}
 // 政策进度：普惠档位、按基数奖罚、闲置费指标、到期与变化提醒，以及新增一票的边际政策。
 function pfPolicy(){const s=PF.policy;if(!s)return '';
   if(s.error)return `<section class="panel"><p class="hint">政策进度未读取：${esc(s.error)}</p></section>`;
-  if(!s.rules)return `<section class="panel"><div class="panel-head"><h2>政策进度</h2></div><p class="hint">尚未导入网点政策手册（在 232 上运行 scripts/policy_import.py 手册.xlsx）。</p></section>`;
+  const watch=(s.watch||[]).map(w=>`<li class="up">⚠ 客户 <button class="linkish" data-pfprof="${esc(w.name)}">${esc(w.name)}</button>（日均 ${int(w.daily)} 票）：${esc(w.reasons.join('；'))}</li>`);
+  if(!s.rules)return `<section class="panel pf-policy"><div class="panel-head"><h2>政策进度</h2></div><p class="hint">尚未导入网点政策手册（在 232 上运行 scripts/policy_import.py 手册.xlsx）。</p>${watch.length?`<ul class="pf-pl">${watch.join('')}</ul>`:''}</section>`;
   const p=s.progress||{},m=s.marginal,lines=[];
   if(p.puhui){const x=p.puhui;lines.push(`<li>普惠：${esc(x.day)} ${int(x.tickets)} 票，档位 ${esc(x.tier)}，${f3(x.rate)} 元/票${x.gap?`；再多 ${int(x.gap)} 票升档（${f3(x.nextRate)}）`:''}</li>`)}
   for(const b of p.bases||[])lines.push(`<li>${esc(b.seg)}：本月 ${int(b.mtd)} 票，进度基数 ${int(b.mtdBase)}（月基数 ${int(b.monthBase)}），已得 <b>${signed(b.value)}</b> 元，预计全月 ${signed(b.projected)} 元</li>`);
   for(const i of p.idle||[])lines.push(i.shortfall>0?`<li class="up">⚠ 闲置费：指标 ${int(i.target)}，按日均 ${int(i.avgDaily)} 预计差 ${int(i.shortfall)} 票，罚约 <b>${int(i.penalty)}</b> 元${i.needDaily?`；剩余每天需 ${int(i.needDaily)} 票`:''}</li>`:`<li class="down">闲置费：预计达标（指标 ${int(i.target)}）</li>`);
   for(const e of p.ending||[])lines.push(`<li class="up">⚠ ${esc(e.end)} 到期 ${e.names.length} 项政策：${esc(e.names.join('、'))}，请提前续办</li>`);
   for(const a of s.alerts||[])lines.push(`<li class="up">⚠ ${esc(a.day)} ${esc(a.text)}</li>`);
+  lines.push(...watch);
   const mt=m?`<table class="list"><thead><tr><th>新增一票（重量 ≤）</th><th>政策合计</th><th>构成</th></tr></thead><tbody>${m.bands.map(b=>`<tr><td class="num">${b.w} kg</td><td class="num">${f3(b.total)}</td><td class="hint">${b.parts.map(x=>`${esc(x.name.replace(/^26年|政策$/g,''))} ${signed(x.amount)}`).join('；')}</td></tr>`).join('')}</tbody></table>
    <p class="hint">按 ${int(m.dailyTickets)} 票/天的普惠档位；正数为补贴，不含一客一价（需申请）。${m.idleExtra?`本月闲置费未达标时，新增一票还可少罚 ${f3(m.idleExtra)} 元。`:''}</p>`:'';
   return `<section class="panel pf-policy"><div class="panel-head"><h2>政策进度 · ${esc(p.month||'')}</h2><span class="hint">截至 ${esc(p.asOf||'')} · ${esc(p.basis||'')} · 手册 ${esc(s.rules.source||'')}（${esc(String(s.rules.imported||'').slice(0,10))} 导入）</span></div>
@@ -66,6 +68,7 @@ function renderProfit(){
 }
 const pfMatch=(r,q)=>!q||[r.l1,r.l2,r.l3].some(x=>(x||'').toLowerCase().includes(q));
 function pfBodyHtml(){
+  if(PFP.name)return pfpHtml();
   const q=PF.q.trim().toLowerCase(),list=PF.data.rows.filter(r=>(!PF.type||r.t===PF.type)&&pfMatch(r,q));
   const days=PF.data.days||1,all=pfCalc(list.reduce(pfAdd,{}));
   const L1=new Map();for(const r of list){const a=L1.get(r.l1)||{key:r.l1,t:r.t};pfAdd(a,r);L1.set(r.l1,a)}
@@ -160,7 +163,7 @@ function pfCustomers(list,cust,days){const c=pfCuts(PF.tiers);
   const cols=[['name','客户'],['t','类型'],['day','日均票'],['tier','规模'],['inc1','单票收入'],['cost1','单票真实成本'],['pol1','单票政策'],['net1','单票纯利'],['net','纯利'],['gap1','较总部单票成本']];
   const sorter=(a,b)=>{const k=PF.sort==='name'?'key':PF.sort==='tier'?'day':PF.sort;const x=a[k],y=b[k];return (typeof x==='string'?String(x).localeCompare(y,'zh'):(x||0)-(y||0))*(PF.desc?-1:1)};
   const sub=(rows,key)=>{const m=new Map();for(const r of rows){const k=r[key]||'';const a=m.get(k)||{key:k};pfAdd(a,r);m.set(k,a)}return [...m.values()].map(a=>({...pfCalc(a),key:a.key,day:a.n/days}))};
-  const line=(x,lv,id,kids)=>`<tr class="pf-l${lv} ${lv===1&&PF.sel===x.key?'pf-on':''}"><td>${kids?`<button class="pf-tog" data-pfopen="${esc(id)}" aria-expanded="${PF.open.has(id)}" aria-label="展开">${PF.open.has(id)?'▾':'▸'}</button>`:'<span class="pf-tog"></span>'}${lv===1?`<button class="linkish" data-pfsel="${esc(x.key)}">${esc(x.key||'（空）')}</button>${x.key?` <button class="linkish hint" data-pfquote="${esc(x.key)}" title="看该客户的报价核对与测算">报价 ›</button>`:''}`:esc(x.key||'（空）')}</td><td>${lv===1?esc(x.t||''):''}</td><td class="num">${int(x.day)}</td><td>${lv===1?`<span class="badge">${esc(pfTier(x.day,c))}</span>`:''}</td><td class="num">${f3(x.inc1)}</td><td class="num">${f3(x.cost1)}</td><td class="num">${f3(x.pol1)}</td><td class="num ${pfCls(x.net1)}">${f3(x.net1)}</td><td class="num ${pfCls(x.net)}">${int(x.net)}</td><td class="num ${x.gap1>0.005?'up':x.gap1<-0.005?'down':''}">${signed(x.gap1)}</td></tr>`;
+  const line=(x,lv,id,kids)=>`<tr class="pf-l${lv} ${lv===1&&PF.sel===x.key?'pf-on':''}"><td>${kids?`<button class="pf-tog" data-pfopen="${esc(id)}" aria-expanded="${PF.open.has(id)}" aria-label="展开">${PF.open.has(id)?'▾':'▸'}</button>`:'<span class="pf-tog"></span>'}${lv===1?`<button class="linkish" data-pfsel="${esc(x.key)}">${esc(x.key||'（空）')}</button>${x.key?` <button class="linkish hint" data-pfprof="${esc(x.key)}" title="看该客户的重量、流向、成本拆解和报价建议">画像 ›</button> <button class="linkish hint" data-pfquote="${esc(x.key)}" title="看该客户的报价核对与测算">报价 ›</button>`:''}`:esc(x.key||'（空）')}</td><td>${lv===1?esc(x.t||''):''}</td><td class="num">${int(x.day)}</td><td>${lv===1?`<span class="badge">${esc(pfTier(x.day,c))}</span>`:''}</td><td class="num">${f3(x.inc1)}</td><td class="num">${f3(x.cost1)}</td><td class="num">${f3(x.pol1)}</td><td class="num ${pfCls(x.net1)}">${f3(x.net1)}</td><td class="num ${pfCls(x.net)}">${int(x.net)}</td><td class="num ${x.gap1>0.005?'up':x.gap1<-0.005?'down':''}">${signed(x.gap1)}</td></tr>`;
   let body='';
   for(const x of cust.slice().sort(sorter)){const rows=list.filter(r=>r.l1===x.key),id='1|'+x.key;body+=line(x,1,id,true);
     if(PF.open.has(id))for(const y of sub(rows,'l2').sort(sorter)){const id2=id+'|'+y.key;body+=line(y,2,id2,true);
@@ -207,11 +210,13 @@ async function pfDownload(sheets,name){try{const res=await fetch('/api/v2/profit
 
 document.addEventListener('click',async e=>{if(st.page!=='profit')return;const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
   if(d.pfdate){if(d.pfdate==='custom'){PF.preset='custom';render();return}pfPreset(d.pfdate);pfLoad();return}
-  if(d.pfzc){PF.zc=d.pfzc;pfRemember();render();return}
+  if(d.pfzc){PF.zc=d.pfzc;pfRemember();render();if(PFP.name)pfpLoad();return}
   if(d.pfbiz){PF.biz=d.pfbiz;pfRemember();pfLoad();return}
   if(d.pfmetric){PF.metric=d.pfmetric;pfRemember();pfRefresh();return}
   if(d.pfopen){PF.open.has(d.pfopen)?PF.open.delete(d.pfopen):PF.open.add(d.pfopen);pfRefresh();return}
   if(d.pfquote){cqFromProfit(d.pfquote);return}
+  if(d.pfprof){pfpLoad(d.pfprof);return}
+  if(t.hasAttribute('data-pfpback')){pfpClose();return}
   if(d.pfsel!==undefined){PF.sel=d.pfsel&&PF.sel!==d.pfsel?d.pfsel:null;pfRefresh();pfLoadMatrix();return}
   if(d.pfsort){PF.desc=PF.sort===d.pfsort?!PF.desc:true;PF.sort=d.pfsort;pfRefresh();return}
   if(t.hasAttribute('data-pfclear')){PF.q='';PF.sel=null;render();pfLoadMatrix();$('#pfQ')?.focus();return}
