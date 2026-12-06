@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from urllib.parse import urlencode
 
 from v2 import profit
@@ -144,11 +145,33 @@ def _chrome():
     return shutil.which('google-chrome') or shutil.which('chromium')
 
 
-def warm():
-    """服务启动后预热一次 Chrome（字体、渲染进程缓存），避免第一份 PDF 等一两分钟。失败不影响服务。"""
+def warm_target(wh):
+    """预热用的报告：最近一个月票数最多的客户（不含直链件）。没有数据时返回 None。"""
+    with wh.activity():
+        c = wh.cursor()
+        try:
+            cube = profit._cube(wh)
+            m = c.execute(f"SELECT strftime(max(day), '%Y-%m') FROM {cube}").fetchone()[0]
+            if not m: return None
+            r = c.execute(f"""SELECT l1 FROM {cube} WHERE strftime(day, '%Y-%m')=? AND l1 NOT IN ('', '-') AND {SCOPE}
+                              GROUP BY 1 ORDER BY sum(n) DESC LIMIT 1""", [m]).fetchone()
+        finally: c.close()
+    return {'l1': r[0], 'kind': 'month', 'month': m, 'map': 'geo'} if r else None
+
+
+def warm(wh=None, port=None, delay=5):
+    """服务启动后在后台真实生成一份客户报告 PDF（Chrome、地图、数据库缓存都热起来），避免重启后第一份 PDF 要等一分钟。
+    失败不影响服务；没有数据时退回只预热 Chrome。"""
     exe = _chrome()
     if not exe: return
-    html = 'data:text/html;charset=utf-8,' + '<html><body style="font-family:PingFang SC"><h1>预热 客户利润分析报告 1,234.567</h1><svg width="200" height="50"><rect width="100" height="20" fill="green"/><text x="5" y="40">中文</text></svg></body></html>'
+    time.sleep(delay)                                   # 等服务开始接受请求
+    try: req = warm_target(wh) if wh is not None and port else None
+    except Exception: req = None
+    if req:
+        t = time.monotonic()
+        try: pdf(req, port); print(f'客户报告 PDF 预热完成：{req["l1"]} {req["month"]}，{time.monotonic()-t:.0f} 秒', flush=True); return
+        except Exception as ex: print(f'客户报告 PDF 预热失败：{ex}', flush=True)
+    html = 'data:text/html;charset=utf-8,' + '<html><body style="font-family:PingFang SC"><h1>预热 客户利润分析报告 1,234.567</h1></body></html>'
     with tempfile.TemporaryDirectory() as d:
         try: subprocess.run([exe, '--headless=new', '--disable-gpu', '--no-first-run', '--no-pdf-header-footer', f'--user-data-dir={d}/prof', f'--print-to-pdf={d}/w.pdf', html],
                             capture_output=True, timeout=300, check=False)

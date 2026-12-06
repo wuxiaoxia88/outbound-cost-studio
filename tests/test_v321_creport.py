@@ -64,4 +64,15 @@ class Report(unittest.TestCase):
             if env: os.environ['COST_CHROME'] = env
 
 
+
+
+
+class Warm(unittest.TestCase):
+    def test_warm_target_is_biggest_customer_of_latest_month(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); wh = FakeWarehouse(root); write_cube(root)
+            t = creport.warm_target(wh)
+            self.assertEqual((t['kind'], t['month'], t['map']), ('month', '2026-12', 'geo'))
+            self.assertIn(t['l1'], ('甲', '乙', '丙'))
+
 if __name__ == '__main__': unittest.main()

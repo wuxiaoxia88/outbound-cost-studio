@@ -158,7 +158,7 @@ def main():
     print('出港成本分析 '+url,flush=True)
     if not args.no_browser: threading.Timer(.6,lambda:webbrowser.open(url)).start()
     from v2 import creport
-    threading.Thread(target=creport.warm,daemon=True).start()       # 预热 Chrome，第一份客户报告 PDF 不用等太久
+    threading.Thread(target=creport.warm,args=(warehouse,server.server_port),daemon=True).start()   # 后台先生成一份真实客户报告，重启后第一份 PDF 不用等
     def stop(*_): raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,stop)
     try: server.serve_forever()
