@@ -162,8 +162,8 @@ function html(D,opt={}){
     Q.n&&Q.ok/Q.n<0.98?`报价核对有 ${f0(Q.n-Q.ok)} 票与系统报价不一致，差额 ${sg(Q.diff)} 元。`:''].filter(Boolean);
   h+=`<section class="pg"><h2>六、趋势、调价建议与风险</h2>
     <div class="box"><h3>${tname}票数与单票净利</h3><div class="hint">上：票数；下：单票净利（虚线 = 期间平均）</div>${trend(tr,u(S))}</div>
-    <h3>调价建议（亏损的报价格子）</h3><div class="hint">票数 ≥ 100、单票亏损的分区 × 重量段；建议涨到「全成本 + 0.10」</div>
-    ${loss.length?`<table><tr><th>分区</th><th>重量段</th><th>现价</th><th>票数</th><th>单票净利</th><th>净利</th><th>建议每票涨</th><th>调价后利润增加</th></tr>${loss.slice(0,10).map(x=>`<tr><td>${esc(x.z)}</td><td>${rangeLabel(x.rg.lo,x.rg.hi)}</td><td>${esc(x.rg.text)}</td><td>${f0(x.n)}</td><td class="neg">${f3(x.v)}</td><td class="neg">${sg(x.net)}</td><td>+${x.need.toFixed(2)}</td><td class="pos">${sg(x.gain)}</td></tr>`).join('')}</table>`:'<p class="mut">没有亏损的报价格子。</p>'}
+    <div class="box"><h3>调价建议（亏损的报价格子）</h3><div class="hint">票数 ≥ 100、单票亏损的分区 × 重量段；建议涨到「全成本 + 0.10」</div>
+    ${loss.length?`<table><tr><th>分区</th><th>重量段</th><th>现价</th><th>票数</th><th>单票净利</th><th>净利</th><th>建议每票涨</th><th>调价后利润增加</th></tr>${loss.slice(0,10).map(x=>`<tr><td>${esc(x.z)}</td><td>${rangeLabel(x.rg.lo,x.rg.hi)}</td><td>${esc(x.rg.text)}</td><td>${f0(x.n)}</td><td class="neg">${f3(x.v)}</td><td class="neg">${sg(x.net)}</td><td>+${x.need.toFixed(2)}</td><td class="pos">${sg(x.gain)}</td></tr>`).join('')}</table>`:'<p class="mut">没有亏损的报价格子。</p>'}</div>
     <h3>风险提示</h3><ul class="say">${(risks.length?risks:['暂无明显风险。']).map(x=>`<li>${x}</li>`).join('')}</ul></section>`;
   return `<div class="crp">${h}</div>`;
 }

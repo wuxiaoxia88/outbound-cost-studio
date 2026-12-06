@@ -1661,8 +1661,8 @@ function html(D,opt={}){
     Q.n&&Q.ok/Q.n<0.98?`报价核对有 ${f0(Q.n-Q.ok)} 票与系统报价不一致，差额 ${sg(Q.diff)} 元。`:''].filter(Boolean);
   h+=`<section class="pg"><h2>六、趋势、调价建议与风险</h2>
     <div class="box"><h3>${tname}票数与单票净利</h3><div class="hint">上：票数；下：单票净利（虚线 = 期间平均）</div>${trend(tr,u(S))}</div>
-    <h3>调价建议（亏损的报价格子）</h3><div class="hint">票数 ≥ 100、单票亏损的分区 × 重量段；建议涨到「全成本 + 0.10」</div>
-    ${loss.length?`<table><tr><th>分区</th><th>重量段</th><th>现价</th><th>票数</th><th>单票净利</th><th>净利</th><th>建议每票涨</th><th>调价后利润增加</th></tr>${loss.slice(0,10).map(x=>`<tr><td>${esc(x.z)}</td><td>${rangeLabel(x.rg.lo,x.rg.hi)}</td><td>${esc(x.rg.text)}</td><td>${f0(x.n)}</td><td class="neg">${f3(x.v)}</td><td class="neg">${sg(x.net)}</td><td>+${x.need.toFixed(2)}</td><td class="pos">${sg(x.gain)}</td></tr>`).join('')}</table>`:'<p class="mut">没有亏损的报价格子。</p>'}
+    <div class="box"><h3>调价建议（亏损的报价格子）</h3><div class="hint">票数 ≥ 100、单票亏损的分区 × 重量段；建议涨到「全成本 + 0.10」</div>
+    ${loss.length?`<table><tr><th>分区</th><th>重量段</th><th>现价</th><th>票数</th><th>单票净利</th><th>净利</th><th>建议每票涨</th><th>调价后利润增加</th></tr>${loss.slice(0,10).map(x=>`<tr><td>${esc(x.z)}</td><td>${rangeLabel(x.rg.lo,x.rg.hi)}</td><td>${esc(x.rg.text)}</td><td>${f0(x.n)}</td><td class="neg">${f3(x.v)}</td><td class="neg">${sg(x.net)}</td><td>+${x.need.toFixed(2)}</td><td class="pos">${sg(x.gain)}</td></tr>`).join('')}</table>`:'<p class="mut">没有亏损的报价格子。</p>'}</div>
     <h3>风险提示</h3><ul class="say">${(risks.length?risks:['暂无明显风险。']).map(x=>`<li>${x}</li>`).join('')}</ul></section>`;
   return `<div class="crp">${h}</div>`;
 }
@@ -1705,13 +1705,35 @@ async function crInit(){CR.loading=true;render();try{CR.status=await api('profit
   catch(e){CR.error=e.message}finally{CR.loading=false;render()}}
 async function crList(){const [a,b]=crRange(),key=a+b;if(CR.listKey===key)return;CR.listKey=key;
   try{const d=await api('profit/customers',{from:a,to:b,biz:'nodirect'}),I=Object.fromEntries(d.cols.map((k,i)=>[k,i])),m=new Map;
-    d.rows.forEach(r=>{const k=r[I.l1];if(!k||k==='-')return;m.set(k,(m.get(k)||0)+r[I.n])});CR.list=[...m].sort((x,y)=>y[1]-x[1])}catch(e){CR.list=[];toast(e.message)}}
-async function crLoad(){if(!CR.l1){toast('请先选择客户');return}const g=++CR.seq;CR.loading=true;CR.error=null;render();
+    d.rows.forEach(r=>{const k=r[I.l1];if(!k||k==='-')return;const o=m.get(k)||{name:k,n:0,t:r[I.t]};o.n+=r[I.n];m.set(k,o)});CR.list=[...m.values()].sort((x,y)=>y.n-x.n)}catch(e){CR.list=[];toast(e.message)}}
+/* 客户搜索下拉：与成本分析的客户搜索同一套交互（输入即筛选、高亮、↑↓ 选择、回车 / 点击即生成） */
+let crIdx=-1,crMatches=[];
+function crTag(x){const n=x.name.toUpperCase();return n.includes('CK')?'窗口客户':n.startsWith('K1')?'K1 预付款':n.startsWith('K2')?'K2 月结':x.t==='业务员'?'业务员':x.t==='下级网点'?'下级网点':'直营'}
+function crComboClose(){const l=$('#crList'),i=$('#crSearch');if(l)l.hidden=true;if(i){i.setAttribute('aria-expanded','false');i.removeAttribute('aria-activedescendant')}}
+function crComboRender(reset=true){const input=$('#crSearch'),list=$('#crList');if(!input||!list)return;const q=input.value.trim().toLocaleLowerCase();
+  const all=(CR.list||[]).filter(x=>x.name.toLocaleLowerCase().includes(q));crMatches=all.slice(0,12);if(reset)crIdx=-1;
+  const mark=n=>{const i=n.toLocaleLowerCase().indexOf(q);return q&&i>=0?esc(n.slice(0,i))+'<mark>'+esc(n.slice(i,i+q.length))+'</mark>'+esc(n.slice(i+q.length)):esc(n)};
+  list.innerHTML=!CR.list?'<div class="more-hint">正在读取客户…</div>':crMatches.map((x,i)=>`<div class="opt ${i===crIdx?'active':''}" id="cr-option-${i}" role="option" aria-selected="${i===crIdx}" data-crpick="${esc(x.name)}"><span class="nm" title="${esc(x.name)}">${mark(x.name)}</span><span class="meta num">${int(x.n)}票</span><span class="tag">${esc(crTag(x))}</span></div>`).join('')
+    +(all.length>12?`<div class="more-hint">还有 ${all.length-12} 个，继续输入缩小范围</div>`:!all.length?'<div class="more-hint">这个期间没有匹配的客户</div>':'');
+  list.hidden=false;input.setAttribute('aria-expanded','true');if(crIdx>=0){input.setAttribute('aria-activedescendant','cr-option-'+crIdx);list.children[crIdx]?.scrollIntoView({block:'nearest'})}else input.removeAttribute('aria-activedescendant')}
+function crPick(name){CR.l1=name;crComboClose();CR.data=null;crLoad()}
+document.addEventListener('input',e=>{if(e.target.id==='crSearch')crComboRender()});
+document.addEventListener('focusin',e=>{if(e.target.id==='crSearch')crComboRender()});
+document.addEventListener('mousedown',e=>{if(e.target.closest('[data-crpick]'))e.preventDefault()});
+document.addEventListener('click',e=>{const row=e.target.closest('[data-crpick]');if(row){crPick(row.dataset.crpick);return}if(!e.target.closest('.combo'))crComboClose()});
+document.addEventListener('keydown',e=>{if(e.target.id!=='crSearch')return;if(e.key==='Escape'){crComboClose();return}
+  if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();if($('#crList').hidden)crComboRender();crIdx=Math.max(0,Math.min(crMatches.length-1,crIdx+(e.key==='ArrowDown'?1:-1)));crComboRender(false)}
+  if(e.key==='Enter'){e.preventDefault();const c=crMatches[crIdx]||crMatches.find(c=>c.name===e.target.value.trim())||(crMatches.length===1?crMatches[0]:null);if(c)crPick(c.name)}});
+async function crLoad(){if(!CR.l1){toast('请先在客户搜索框里选择客户');$('#crSearch')?.focus();return}const g=++CR.seq;CR.loading=true;CR.error=null;render();
   try{const d=await api('creport/report',crReq());if(g!==CR.seq)return;CR.data=d}catch(e){if(g===CR.seq){CR.error=e.message;CR.data=null}}finally{if(g===CR.seq){CR.loading=false;render()}}}
-async function crPdf(){if(!CR.data||CR.pdfBusy)return;CR.pdfBusy=true;render();
+function crGeo(){if(window.CReportGeo)return Promise.resolve();return new Promise((ok,no)=>{const s=document.createElement('script');s.src='/v34-chinamap.js?v='+(st.meta?.version||'');s.onload=ok;s.onerror=()=>no(Error('地图数据读取失败'));document.head.append(s)})}
+let crPdfTimer=null;
+function crPdfTick(){const el=$('#crPdfProg');if(!el||!CR.pdfBusy)return;const s=Math.round((Date.now()-CR.pdfT0)/1000);el.querySelector('b').textContent=s+' 秒';el.querySelector('i').style.width=Math.min(95,s/(CR.pdfEta||20)*100)+'%'}
+async function crPdf(){if(!CR.data||CR.pdfBusy)return;CR.pdfBusy=true;CR.pdfT0=Date.now();render();crPdfTimer=setInterval(crPdfTick,500);
   try{const res=await fetch('/api/v2/creport/pdf',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':st.token},body:JSON.stringify({...crReq(),map:CR.map})});
-    if(!res.ok)throw Error((await res.json()).error||'生成 PDF 失败');const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');a.href=url;a.download=`客户利润分析报告-${CR.data.name}-${CR.data.period.label}.pdf`;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},1000)}
-  catch(e){toast(e.message)}finally{CR.pdfBusy=false;render()}}
+    if(!res.ok)throw Error((await res.json()).error||'生成 PDF 失败');const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');a.href=url;a.download=`客户利润分析报告-${CR.data.name}-${CR.data.period.label}.pdf`;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},1000);
+    CR.pdfEta=Math.max(8,Math.round((Date.now()-CR.pdfT0)/1000));toast(`PDF 已生成，用时 ${CR.pdfEta} 秒`)}
+  catch(e){toast(e.message)}finally{clearInterval(crPdfTimer);CR.pdfBusy=false;render()}}
 function crPrintUrl(){const q=new URLSearchParams({...crReq(),map:CR.map});return '/creport.html?'+q}
 function renderCReport(){
   if(!CR.status&&!CR.loading&&!CR.error){crInit();return}
@@ -1720,12 +1742,12 @@ function renderCReport(){
     :CR.kind==='quarter'?`<select id="crQuarter" class="btn" aria-label="季度">${qs.map(q=>opt(q,q===CR.quarter,q.replace('-Q',' 年第 ')+' 季度')).join('')}</select>`
     :`<input id="crFrom" class="btn" type="date" value="${esc(CR.from)}" aria-label="开始日期"> 至 <input id="crTo" class="btn" type="date" value="${esc(CR.to)}" aria-label="结束日期">`;
   const head=`<section class="panel"><div class="panel-head"><h2>客户利润分析报告</h2><span class="hint">单个客户的价格、成本结构、重量段、流向和调价建议，并与上一期对比</span></div>
-   <div class="cr-bar"><label>客户 <input id="crName" class="btn" list="crNames" value="${esc(CR.l1)}" placeholder="输入或选择结算对象" style="min-width:220px"></label>
-    <datalist id="crNames">${(CR.list||[]).slice(0,800).map(([k,n])=>`<option value="${esc(k)}">${int(n)} 票</option>`).join('')}</datalist>
+   <div class="cr-bar"><div class="field cr-cust"><span class="lab">客户${CR.l1?`：<b>${esc(CR.l1)}</b>`:''}</span><div class="combo"><input id="crSearch" class="search" aria-label="搜索客户" role="combobox" aria-expanded="false" aria-controls="crList" aria-autocomplete="list" placeholder="${CR.l1?'换一个客户':'搜索客户'}（共 ${int((CR.list||[]).length)} 个，选中即生成）" autocomplete="off"><div id="crList" class="combo-list" role="listbox" hidden></div></div></div>
     <span class="seg">${[['day','按天'],['month','按月'],['quarter','按季度']].map(([k,v])=>`<button data-crkind="${k}" aria-pressed="${CR.kind===k}">${v}</button>`).join('')}</span>${per}
-    <label>流向图 <select id="crMap" class="btn"><option value="tile" ${CR.map==='tile'?'selected':''}>省份方块图</option><option value="geo" ${CR.map==='geo'?'selected':''} ${window.CReportGeo?'':'disabled'}>真实地图轮廓${window.CReportGeo?'':'（地图数据未安装）'}</option></select></label>
+    <label>流向图 <select id="crMap" class="btn"><option value="tile" ${CR.map==='tile'?'selected':''}>省份方块图</option><option value="geo" ${CR.map==='geo'?'selected':''}>真实地图轮廓</option></select></label>
     ${btn(CR.loading?'正在生成…':'生成报告','data-crgen'+(CR.loading?' disabled':''))}
     ${CR.data?btn(CR.pdfBusy?'正在生成 PDF…':'导出 PDF','data-crpdf'+(CR.pdfBusy?' disabled':''))+`<a class="btn" href="${esc(crPrintUrl())}" target="_blank" rel="noopener">打印</a>`+btn('导出 Excel','data-crxlsx'):''}</div>
+   ${CR.pdfBusy?`<div class="cr-prog" id="crPdfProg" role="status"><span>正在服务器上生成 PDF… 已用 <b>0 秒</b>（一般 10~20 秒；服务刚重启后的第一份会慢一些）</span><div class="bar"><i></i></div></div>`:''}
    ${CR.data?`<div class="cr-bar hint">客户类型：<select id="crType" class="btn" aria-label="客户类型">${Object.entries(types).map(([k,v])=>opt(k,k===CR.data.type,v)).join('')}</select>${CR.data.typeManual?`（手工指定，${btn('恢复自动','data-crtypeauto')}）`:'（按名称和结算对象类型自动判断，可手工改）'}</div>`:''}</section>`;
   if(CR.error){$('#app').innerHTML=head+`<section class="panel" role="alert"><p>${esc(CR.error)}</p></section>`;return}
   if(!CR.data){$('#app').innerHTML=head+`<section class="panel"><p class="hint" role="status">${CR.loading?'正在生成报告…':'选择客户和期间后点「生成报告」。'}</p></section>`;return}
@@ -1735,7 +1757,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button');i
   if(d.crgo!==undefined){st.page='creport';CR.l1=d.crgo;CR.data=null;if(!CR.status){await crInit()}crLoad();return}
   if(st.page!=='creport')return;
   if(d.crkind){CR.kind=d.crkind;CR.listKey=null;crList().then(render);render();return}
-  if(d.crgen!==undefined){CR.l1=($('#crName')?.value||'').trim();crLoad();return}
+  if(d.crgen!==undefined){crLoad();return}
   if(d.crpdf!==undefined){crPdf();return}
   if(d.crxlsx!==undefined){pfDownload(CReport.sheets(CR.data),`客户利润分析-${CR.data.name}-${CR.data.period.label}.xlsx`);return}
   if(d.crtypeauto!==undefined){try{await api('creport/type',{l1:CR.data.name,type:''});crLoad()}catch(x){toast(x.message)}return}
@@ -1743,7 +1765,6 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button');i
 document.addEventListener('change',async e=>{if(st.page!=='creport')return;const id=e.target.id,v=e.target.value;
   if(id==='crMonth'){CR.month=v;CR.listKey=null;await crList();render()}else if(id==='crQuarter'){CR.quarter=v;CR.listKey=null;await crList();render()}
   else if(id==='crFrom'||id==='crTo'){CR[id==='crFrom'?'from':'to']=v;CR.listKey=null;await crList();render()}
-  else if(id==='crName')CR.l1=v.trim();
-  else if(id==='crMap'){CR.map=v;render()}
+  else if(id==='crMap'){CR.map=v;if(v==='geo'){try{await crGeo()}catch(x){toast(x.message);CR.map='tile'}}render()}
   else if(id==='crType'){try{await api('creport/type',{l1:CR.data.name,type:v});crLoad()}catch(x){toast(x.message)}}
 });

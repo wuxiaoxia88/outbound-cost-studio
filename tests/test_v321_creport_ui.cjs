@@ -21,3 +21,10 @@ test('单客户报告：Excel 表',()=>{
   assert.equal(sh[0].rows.length,2);assert.equal(sh[0].rows[0][2],12200);
   assert.equal(sh[4].rows.find(r=>r[0]==='三区'&&r[1]==='0~1kg')[3],3000);
 });
+test('真实地图轮廓：按需加载的省级地图',()=>{
+  const g={};vm.createContext(g);vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/v34-chinamap.js'),'utf8'),g);
+  const svg=g.CReportGeo([{k:'浙江',n:900,net:90},{k:'四川',n:100,net:-30}],1000,v=>v>=0?'green':'red');
+  assert.equal((svg.match(/<path /g)||[]).length,34);assert.match(svg,/fill="green"/);assert.match(svg,/fill="red"/);assert.match(svg,/浙江/);
+  vm.runInContext('globalThis.CReportGeo=CReportGeo',g);ctx.CReportGeo=g.CReportGeo;
+  assert.match(ctx.CReport.html(D,{map:'geo'}),/aria-label="中国地图"/);
+});

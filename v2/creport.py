@@ -144,6 +144,17 @@ def _chrome():
     return shutil.which('google-chrome') or shutil.which('chromium')
 
 
+def warm():
+    """服务启动后预热一次 Chrome（字体、渲染进程缓存），避免第一份 PDF 等一两分钟。失败不影响服务。"""
+    exe = _chrome()
+    if not exe: return
+    html = 'data:text/html;charset=utf-8,' + '<html><body style="font-family:PingFang SC"><h1>预热 客户利润分析报告 1,234.567</h1><svg width="200" height="50"><rect width="100" height="20" fill="green"/><text x="5" y="40">中文</text></svg></body></html>'
+    with tempfile.TemporaryDirectory() as d:
+        try: subprocess.run([exe, '--headless=new', '--disable-gpu', '--no-first-run', '--no-pdf-header-footer', f'--user-data-dir={d}/prof', f'--print-to-pdf={d}/w.pdf', html],
+                            capture_output=True, timeout=300, check=False)
+        except Exception: pass
+
+
 def pdf(req, port):
     """用无头 Chrome 打印 /creport.html，返回 PDF 字节。"""
     exe = _chrome()
