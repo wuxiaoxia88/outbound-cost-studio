@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import analytics, analysis, imports, responses, profit, policy, profile, recon, quotes as cquotes
+from . import analytics, analysis, creport, imports, responses, profit, policy, profile, recon, quotes as cquotes
 from .store import Warehouse
 
 _warehouse = None
@@ -22,6 +22,7 @@ def handle(h, method, data_dir):
     wh=warehouse(data_dir)
     # 维护请求自行取得排他锁，其余请求共享锁可并行。
     if path=='/api/v2/backup':return _handle(h,method,data_dir)
+    if path=='/api/v2/creport/pdf':return _handle(h,method,data_dir)     # 生成时 Chrome 会回调本服务，不能占着读锁等
     with wh.activity():return _handle(h,method,data_dir)
 
 
@@ -33,7 +34,7 @@ def _handle(h, method, data_dir):
     route = u.path[len('/api/v2/'):]
     try:
         h.safe()
-        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','profit/status','profit/params','policy/status','profit/recon','cquote/status','cquote/drafts'}, 'POST': {'profit/customers','profit/matrix','profit/profile','profit/recon/waybills','profit/refresh','profit/params','profit/export','cquote/check','cquote/customer','cquote/costs','cquote/drafts','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
+        allowed = {'GET': {'meta','analysis/default','revision','jobs','raw','batches','profit/status','profit/params','policy/status','profit/recon','cquote/status','cquote/drafts'}, 'POST': {'profit/customers','profit/matrix','profit/profile','profit/recon/waybills','profit/refresh','profit/params','profit/export','cquote/check','cquote/customer','cquote/costs','cquote/drafts','creport/report','creport/type','creport/pdf','backup','import','batches/start','batches/finish','batches/reconcile','batches/undo','matrix','rows','analysis','analysis/decompose','analysis/cell','analysis/breakdown','analysis/export','analysis/details','config','pending','pending/resolve','export'}}
         if route not in allowed.get(method,set()):
             return h.reply({'error': '未找到'},404) or True
         wh = warehouse(data_dir)
@@ -99,6 +100,9 @@ def _handle(h, method, data_dir):
         if route=='cquote/customer':return h.reply(cquotes.customer(wh,req)) or True
         if route=='cquote/costs':return h.reply(cquotes.costs(wh,req)) or True
         if route=='cquote/drafts':return h.reply(cquotes.save_draft(wh,req)) or True
+        if route=='creport/report':return h.reply(creport.report(wh,req)) or True
+        if route=='creport/type':return h.reply(creport.save_type(wh,req)) or True
+        if route=='creport/pdf':return h.reply(creport.pdf(req,h.server.server_port),typ='application/pdf',filename='customer-report.pdf') or True
         if route=='profit/export':
             from server import multi_workbook
             return h.reply(multi_workbook(profit.export_book(req)),typ='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',filename='profit.xlsx') or True

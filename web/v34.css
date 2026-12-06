@@ -615,3 +615,7 @@ table.list tr.sel td{background:color-mix(in srgb,var(--accent) 10%,transparent)
 .ln-grid{display:grid;gap:12px}.ln-strat td:first-child{white-space:nowrap}
 @media (max-width:560px){.ln-wf{grid-template-columns:120px minmax(40px,1fr) 56px;font-size:12px}}
 .rc summary{cursor:pointer;list-style:none}.rc summary::-webkit-details-marker{display:none}.rc summary h2::before{content:"▸ ";color:var(--ink3)}.rc details[open] summary h2::before{content:"▾ "}.rc .kpis{margin:10px 0}
+
+/* 客户报告页 */
+.cr-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}.cr-bar label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted)}
+.cr-body.pending{opacity:.55}.cr-body .crp{border-radius:12px}

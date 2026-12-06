@@ -82,7 +82,7 @@ function pfpWaterfall(p){const steps=[[pfpRef(p)+'平均',p.site.cost1,1],['重�
   return `<div class="pfp-wf">${pts.map(([k,a,b,v,base])=>{const l=X(Math.min(a,b)),w=Math.max(X(Math.max(a,b))-l,0.6);
     return `<span>${k}</span><div class="pfp-tr" title="${k}：${base?f3(v):signed(v)} 元/票"><i class="${base?'base':v>0?'neg':'pos'}" style="left:${l}%;width:${w}%"></i></div><span class="num ${base?'':pfCls(-v)}">${base?f3(v):signed(v)}</span>`}).join('')}</div>`}
 
-function pfpHtml(){const head=`<section class="panel pfp-head"><div class="panel-head"><h2>客户画像 · ${esc(PFP.name)}</h2>${btn('‹ 返回客户列表','data-pfpback')}${btn('报价 ›',`data-pfquote="${esc(PFP.name)}"`)}
+function pfpHtml(){const head=`<section class="panel pfp-head"><div class="panel-head"><h2>客户画像 · ${esc(PFP.name)}</h2>${btn('‹ 返回客户列表','data-pfpback')}${btn('报价 ›',`data-pfquote="${esc(PFP.name)}"`)}${btn('客户报告 ›',`data-crgo="${esc(PFP.name)}"`)}
    <span class="hint">${PFP.data?`${esc(PFP.data.from)} 至 ${esc(PFP.data.to)} · ${PFP.data.days} 天 · ${pfBizLabel()} · 包月费${({ticket:'按票数',flow:'按流向重量段',none:'不分摊'})[PF.zc]}`:''}${PFP.loading?' · 正在更新…':''}</span></div></section>`;
   if(PFP.error)return head+`<section class="panel" role="alert"><p>${esc(PFP.error)}</p></section>`;
   const p=PFP.data;if(!p)return head+'<section class="panel"><p class="hint" role="status">正在读取画像…</p></section>';

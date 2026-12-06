@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>客户利润分析报告</title>
+<style>
+body{margin:0;background:#f5f6f8;font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1b2130}
+.bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #e2e5eb;padding:10px 16px;display:flex;gap:10px;align-items:center;font-size:13px}
+.bar button{font:inherit;border:1px solid #e2e5eb;background:#fff;border-radius:8px;padding:4px 12px;cursor:pointer}
+main{max-width:1100px;margin:16px auto;padding:0 16px}
+.msg{padding:40px;text-align:center;color:#7a8296}
+@media print{body{background:#fff}.bar{display:none}main{max-width:none;margin:0;padding:0}}
+</style>
+<style id="pageStyle"></style>
+</head>
+<body>
+<div class="bar" id="bar"><b>客户利润分析报告</b><span id="who"></span><button onclick="print()">打印 / 另存为 PDF</button></div>
+<main id="rep"><p class="msg" role="status">正在生成报告…</p></main>
+<script src="/v34-creport.js?v=3.21.0"></script>
+<script>
+(async()=>{
+  const q=Object.fromEntries(new URLSearchParams(location.search)),rep=document.getElementById('rep');
+  if(q.print)document.getElementById('bar').remove();
+  try{
+    const {token}=await fetch('/api/bootstrap').then(r=>r.json());
+    const req={l1:q.l1,kind:q.kind||'month',month:q.month,quarter:q.quarter,from:q.from,to:q.to};
+    const res=await fetch('/api/v2/creport/report',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':token},body:JSON.stringify(req)});
+    const d=await res.json();if(!res.ok||d.error)throw Error(d.error||'生成失败');
+    CReport.ensureCss();rep.innerHTML=CReport.html(d,{map:q.map});CReport.bindTips(rep);
+    const who=`${d.name} · ${d.period.label}`;document.title=`客户利润分析报告-${d.name}-${d.period.label}`;if(document.getElementById('who'))document.getElementById('who').textContent=who;
+    document.getElementById('pageStyle').textContent=`@page{size:A4;margin:14mm 10mm 12mm;@top-left{content:"瑞安二部 · 客户利润分析报告";font-size:9px;color:#7a8296}@top-right{content:${JSON.stringify(who)};font-size:9px;color:#7a8296}@bottom-center{content:"第 " counter(page) " 页 / 共 " counter(pages) " 页";font-size:9px;color:#7a8296}}`;
+  }catch(e){rep.innerHTML=`<p class="msg" role="alert">${String(e.message).replace(/[<>&]/g,'')}</p>`}
+})();
+</script>
+</body>
+</html>

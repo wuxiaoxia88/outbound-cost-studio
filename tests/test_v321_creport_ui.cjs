@@ -1,0 +1,23 @@
+// 单客户报告渲染：纯函数，不依赖浏览器。
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm'),path=require('path');
+const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/v34-creport.js'),'utf8'),ctx);
+const cell=(cur,prov,w,n,inc,base)=>[cur,prov,w,n,inc*n,base*n,1.05*n,0.08*n,-1.3*n,0.21*n,0.08*n,w*n];
+const D={name:'K2-测试',type:'K2',typeLabel:'K2 月结客户（不买单号，网点垫资）',typeManual:false,days:30,prevDays:31,
+  period:{kind:'month',from:'2026-11-01',to:'2026-11-30',label:'2026 年 11 月',prevLabel:'10 月'},
+  cols:['cur','prov','w','n','inc','base','bb','zc','pol','op','pub','wt'],
+  cells:[cell(true,'浙江省',0.8,9000,2.5,1.9),cell(true,'四川省',0.8,3000,2.3,2.6),cell(true,'四川省',1.6,200,3.3,3.9),cell(false,'浙江省',0.8,8000,2.5,1.9)],
+  daily:[['2026-11-01',400,1000,950],['2026-11-02',380,950,960]],items:[{name:'网点操作（装车）',mode:'ticket',kind:'op',amount:0.11,start:'2026-11',end:null}],
+  profile:{site:{cost1:2.5},eff:{weight:0.01,flow:0.05,policy:0.1,other:0},cost1:2.66,signals:{tags:[{key:'drop'}],trend:0.4,recent:100,before:250,near15:0.01}},
+  quote:{n:12200,ok:12000,diff:-50,none:0,periods:[{quote:'测试报价'}],tables:[{name:'测试报价',zones:[{name:'一区',provinces:['浙江'],ranges:[{lo:0,hi:1,text:'2.5元/票'}]},{name:'三区',provinces:['四川'],ranges:[{lo:0,hi:1,text:'2.3元/票'},{lo:1.5,hi:2,text:'3.3元/票'},{lo:3,hi:999,text:'3元+续重'}]}]}]},
+  idle:{perTicket:0.5,month:'2026-12'}};
+test('单客户报告：摘要、报价格子、调价建议、垫资',()=>{
+  const h=ctx.CReport.html(D,{map:'tile'});
+  for(const s of ['K2-测试','毛利 / 毛利率','净利 / 净利率','一、价格与报价','三区','续重计价','三、重量段分析','四、流向分析','五、流向 × 重量段','调价建议','件量下滑','月结垫资'])assert.ok(h.includes(s),s);
+  assert.match(h,/亏在 四川/);assert.match(h,/较上期/);assert.ok(!h.includes('NaN'));
+  assert.match(h,/12,000 票与系统报价一致/);
+});
+test('单客户报告：Excel 表',()=>{
+  const sh=ctx.CReport.sheets(D);assert.equal(JSON.stringify(sh.map(s=>s.name)),JSON.stringify(['摘要','省份×重量段','每0.1kg','每日','报价格子']));
+  assert.equal(sh[0].rows.length,2);assert.equal(sh[0].rows[0][2],12200);
+  assert.equal(sh[4].rows.find(r=>r[0]==='三区'&&r[1]==='0~1kg')[3],3000);
+});

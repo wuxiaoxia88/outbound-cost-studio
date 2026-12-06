@@ -406,6 +406,7 @@ function renderPage(){
   renderAppearance();hideTip();
   if(st.page==='profit'){renderProfit();return}
   if(st.page==='cquote'){renderCQuote();return}
+  if(st.page==='creport'){renderCReport();return}
   if(st.page==='data'){$('#app').innerHTML=(mobileLayout()?mobileSettings():settingsPage()+appearancePanel()+zoneEditor()+bandSchemesPanel());renderAppearance();return}
   renderAppearance();hideTip();
   const r=st.result;
@@ -1072,7 +1073,7 @@ function pfpWaterfall(p){const steps=[[pfpRef(p)+'平均',p.site.cost1,1],['重�
   return `<div class="pfp-wf">${pts.map(([k,a,b,v,base])=>{const l=X(Math.min(a,b)),w=Math.max(X(Math.max(a,b))-l,0.6);
     return `<span>${k}</span><div class="pfp-tr" title="${k}：${base?f3(v):signed(v)} 元/票"><i class="${base?'base':v>0?'neg':'pos'}" style="left:${l}%;width:${w}%"></i></div><span class="num ${base?'':pfCls(-v)}">${base?f3(v):signed(v)}</span>`}).join('')}</div>`}
 
-function pfpHtml(){const head=`<section class="panel pfp-head"><div class="panel-head"><h2>客户画像 · ${esc(PFP.name)}</h2>${btn('‹ 返回客户列表','data-pfpback')}${btn('报价 ›',`data-pfquote="${esc(PFP.name)}"`)}
+function pfpHtml(){const head=`<section class="panel pfp-head"><div class="panel-head"><h2>客户画像 · ${esc(PFP.name)}</h2>${btn('‹ 返回客户列表','data-pfpback')}${btn('报价 ›',`data-pfquote="${esc(PFP.name)}"`)}${btn('客户报告 ›',`data-crgo="${esc(PFP.name)}"`)}
    <span class="hint">${PFP.data?`${esc(PFP.data.from)} 至 ${esc(PFP.data.to)} · ${PFP.data.days} 天 · ${pfBizLabel()} · 包月费${({ticket:'按票数',flow:'按流向重量段',none:'不分摊'})[PF.zc]}`:''}${PFP.loading?' · 正在更新…':''}</span></div></section>`;
   if(PFP.error)return head+`<section class="panel" role="alert"><p>${esc(PFP.error)}</p></section>`;
   const p=PFP.data;if(!p)return head+'<section class="panel"><p class="hint" role="status">正在读取画像…</p></section>';
@@ -1493,3 +1494,256 @@ document.addEventListener('change',e=>{if(st.page!=='cquote'||CQ.mode!=='new')re
   if(t.id==='nqSplit'){NQ.split=t.checked;NQ.edits={};render();return}
   if(t.id==='nqMark'){NQ.markVal=+t.value||0;render();return}
   if(t.id==='nqRound'){NQ.round=+t.value;render();return}});
+
+;
+// v34-creport.js
+/* 单客户利润分析报告：纯展示，不依赖页面其他脚本（系统内「客户报告」页和独立打印页 /creport.html 共用）。 */
+(function(root){
+'use strict';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const f0=v=>Math.round(v||0).toLocaleString('zh-CN'),d3=v=>(+v||0).toFixed(3),p1=v=>((v||0)*100).toFixed(1)+'%';
+const f3=v=>(v>=0?'+':'−')+Math.abs(v||0).toFixed(3),sg=v=>(v>=0?'+':'−')+f0(Math.abs(v||0)),wan=v=>(v<0?'−':'')+(Math.abs(v||0)/1e4).toFixed(2)+' 万';
+const cls=v=>v>=0?'pos':'neg',pr=(a,b)=>b?p1(a/b):'—';
+const short=p=>String(p||'').replace(/(维吾尔|壮族|回族)?自治区$|特别行政区$|省$|市$/,'');
+const REGION={'华东':['上海','江苏','浙江','安徽','山东','福建','江西'],'华南':['广东','广西','海南'],'华北':['北京','天津','河北','山西','内蒙古'],'华中':['河南','湖北','湖南'],'西南':['四川','重庆','云南','贵州','西藏'],'西北':['陕西','甘肃','宁夏','青海','新疆'],'东北':['辽宁','吉林','黑龙江']};
+const REG=Object.fromEntries(Object.entries(REGION).flatMap(([r,ps])=>ps.map(p=>[p,r])));
+const TILE={黑龙江:[9,0],吉林:[9,1],内蒙古:[7,1],辽宁:[9,2],新疆:[1,2],甘肃:[4,2],宁夏:[5,2],山西:[6,2],北京:[7,2],天津:[8,2],青海:[3,3],陕西:[5,3],河南:[6,3],河北:[7,3],山东:[8,3],
+  西藏:[2,4],四川:[4,4],重庆:[5,4],湖北:[6,4],安徽:[7,4],江苏:[8,4],云南:[4,5],贵州:[5,5],湖南:[6,5],江西:[7,5],浙江:[8,5],上海:[9,5],广西:[5,6],广东:[6,6],福建:[7,6],海南:[5,7]};
+const BANDS=[[0,.5,'0-0.5'],[.5,1,'0.5-1'],[1,1.5,'1-1.5'],[1.5,2,'1.5-2'],[2,3,'2-3'],[3,5,'3-5'],[5,1e9,'5以上']];
+const bandOf=w=>BANDS.findIndex(([a,b])=>w>a+1e-9&&w<=b+1e-9);
+const K=['n','inc','base','bb','zc','pol','op','pub','online','cost','gross','net','wt'];
+const sum=xs=>xs.reduce((a,r)=>{for(const k of K)a[k]+=r[k];return a},Object.fromEntries(K.map(k=>[k,0])));
+const by=(xs,f)=>{const m=new Map;xs.forEach(r=>{const k=f(r);if(!m.has(k))m.set(k,[]);m.get(k).push(r)});return [...m].map(([k,v])=>({k,...sum(v),rows:v}))};
+const u=x=>x.n?x.net/x.n:0;
+const rangeLabel=(lo,hi)=>hi>=99?(lo?lo+'kg 以上':'全部重量'):lo+'~'+hi+'kg';
+
+const CSS=`.crp{--ink:#1b2130;--ink2:#4a5366;--muted:#7a8296;--line:#e2e5eb;--grid:#eef0f4;--card:#fff;--c1:#2f6fde;--c2:#e08a1e;--pos:#1f8a4c;--neg:#c8402f;--negbg:#fbeae7;--mid:#c9ced8;--hl:#fff6dc;--chip:#eef2fb;
+ color:var(--ink);background:var(--card);font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.crp .pg{border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin-bottom:14px;background:var(--card)}
+.crp h1{margin:0;font-size:24px}.crp h2{font-size:17px;margin:0 0 6px;padding-bottom:3px;border-bottom:2px solid var(--ink)}.crp h2 small{font-size:12px;color:var(--muted);font-weight:400;margin-left:8px}
+.crp h3{font-size:14px;margin:12px 0 2px}.crp .hint{font-size:12px;color:var(--muted);margin-bottom:6px}.crp .sub{color:var(--muted);font-size:13px}
+.crp .meta{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12.5px;color:var(--ink2);margin:6px 0 10px}.crp .meta b{color:var(--ink)}
+.crp .kpis,.crp .lines{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
+.crp .kpi{border:1px solid var(--line);border-radius:9px;padding:8px 11px}.crp .kpi span{display:block;font-size:12px;color:var(--muted)}.crp .kpi>b{font-size:20px;font-variant-numeric:tabular-nums}
+.crp .kpi i{display:block;font-style:normal;font-size:11.5px;color:var(--muted)}.crp .kpi i em{font-style:normal}
+.crp .lines>div{border-radius:8px;padding:6px 10px;background:var(--chip)}.crp .lines span{display:block;font-size:11.5px;color:var(--muted)}.crp .lines>div>b{font-size:17px}
+.crp .say{margin:8px 0 0;padding-left:18px}.crp .say li{margin:3px 0}
+.crp .caveat{border-left:4px solid var(--c2);background:var(--hl);border-radius:6px;padding:6px 10px;font-size:12px;color:var(--ink2);margin-top:10px}
+.crp .g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.crp .pos{color:var(--pos)}.crp .neg{color:var(--neg)}.crp .mut{color:var(--muted)}
+.crp svg text{fill:var(--ink2);font-size:11px}.crp svg .t0{stroke:var(--mid)}
+.crp table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:12.5px}
+.crp th,.crp td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.crp th{color:var(--muted);font-weight:500}.crp td:first-child,.crp th:first-child{text-align:left}
+.crp .tw{overflow-x:auto}.crp .ptab td.c{font-size:11.5px;line-height:1.3}.crp .ptab td.c b{display:block;font-size:12.5px}.crp .ptab .zp{font-size:11px;white-space:normal;max-width:150px;color:var(--muted)}
+.crp .heat{border-collapse:separate;border-spacing:2px}.crp .heat td{text-align:center;border:none;border-radius:3px;font-size:11px;padding:3px 2px;min-width:52px}.crp .heat th{text-align:center;font-size:11px;border:none}
+.crp .heat td.p{text-align:left;font-weight:500;color:var(--ink);min-width:44px}
+.crp .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--ink2);margin:4px 0}.crp .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+@media (max-width:860px){.crp .g2{grid-template-columns:1fr}.crp .kpis,.crp .lines{grid-template-columns:repeat(2,1fr)}}
+@media print{.crp{font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.crp .pg{border:none;border-radius:0;padding:0;margin:0 0 6mm}
+ .crp .box,.crp table,.crp .kpi,.crp .lines,.crp .caveat,.crp svg,.crp .say{break-inside:avoid}.crp h2,.crp h3{break-after:avoid}
+ .crp .g2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.crp .kpis,.crp .lines{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .crp .tw{overflow:visible}.crp .ptab{table-layout:fixed}.crp .ptab td.c{font-size:9.5px}.crp .ptab td.c b{font-size:10.5px}.crp .ptab td:first-child{width:92px}
+ .crp table.heat{break-inside:auto}.crp .heat tr{break-inside:avoid}.crp table{font-size:10.5px}.crp th,.crp td{padding:2.5px 5px}.crp .heat td{font-size:9.5px;min-width:40px;padding:2px 1px}}`;
+
+function heat(v){const t=Math.max(-1,Math.min(1,v/0.5));return t>=0?`color-mix(in srgb,var(--pos) ${Math.round(8+t*55)}%,var(--card))`:`color-mix(in srgb,var(--neg) ${Math.round(8-t*55)}%,var(--card))`}
+function barCell(v,mx){const w=Math.abs(v)/(mx||1)*60;return `<svg width="130" height="10"><line x1="65" x2="65" y1="0" y2="10" stroke="var(--mid)"/><rect x="${v>=0?65:65-w}" y="1" width="${Math.max(w,1)}" height="8" rx="2" fill="${v>=0?'var(--pos)':'var(--neg)'}"/></svg>`}
+function waterfall(steps){const W=500,rh=26,x0=128,H=steps.length*rh+12;let c=0,mx=0,mn=0;steps.forEach(([,v,t])=>{c=t?v:c+v;mx=Math.max(mx,c);mn=Math.min(mn,c)});
+  const sc=(W-x0-60)/((mx-mn)||1),zx=x0+8-mn*sc;let acc=0,g='';
+  steps.forEach(([l,v,t],i)=>{if(v==null)return;const y=6+i*rh;let a,b;if(t){a=0;b=v;acc=v}else{a=acc;b=acc+v;acc=b}const x=zx+Math.min(a,b)*sc,w=Math.max(2,Math.abs(b-a)*sc);
+    g+=`<text x="${x0-6}" y="${y+16}" text-anchor="end">${l}</text><rect x="${x}" y="${y+5}" width="${w}" height="${rh-10}" rx="3" fill="${t?'var(--c1)':v<0?'var(--neg)':'var(--pos)'}"/><text x="${Math.min(x+w+5,W-44)}" y="${y+16}">${t?d3(v):f3(v)}</text>`});
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="瀑布图"><line class="t0" x1="${zx}" x2="${zx}" y1="4" y2="${H-4}"/>${g}</svg>`}
+function histo(rows,N,val,kind){const W=1000,H=kind==='n'?120:110,x0=44,cells=[];for(let w=0.1;w<=5.1+1e-9;w=Math.round((w+0.1)*10)/10)cells.push(w);
+  const mxw=Math.max(2,...rows.filter(r=>r.n/N>=0.002).map(r=>r.k)),cs=cells.filter(w=>w<=mxw+1e-9),cw=(W-x0-8)/cs.length,m=Object.fromEntries(rows.map(r=>[r.k.toFixed(1),r]));
+  const vals=cs.map(w=>{const r=m[w.toFixed(1)];return r?val(r):null}),mx=Math.max(...vals.filter(v=>v!=null).map(Math.abs),0.0001);
+  const z=kind==='n'?H-18:(H-18)/2+2,sc=kind==='n'?(H-26)/mx:((H-26)/2)/mx;let g='';
+  [1,1.5,2,3].forEach(c=>{const i=cs.findIndex(w=>Math.abs(w-c)<1e-9);if(i>=0)g+=`<line x1="${x0+(i+1)*cw}" x2="${x0+(i+1)*cw}" y1="4" y2="${H-14}" stroke="var(--c2)" stroke-dasharray="3 3"/>`});
+  cs.forEach((w,i)=>{const v=vals[i],r=m[w.toFixed(1)];if(v==null)return;const h=Math.abs(v)*sc;
+    g+=`<rect data-t="${(w-0.1).toFixed(1)}~${w>=5.1?'5kg 以上':w.toFixed(1)+'kg'}：${f0(r.n)} 票（${p1(r.n/N)}）<br>实收 ${d3(r.inc/r.n)}，成本 ${d3(r.cost/r.n)}，单票 ${f3(u(r))}" x="${x0+i*cw+0.5}" y="${kind==='n'||v>=0?z-h:z}" width="${Math.max(cw-1,1)}" height="${Math.max(h,0.5)}" fill="${kind==='n'?'var(--c1)':v>=0?'var(--pos)':'var(--neg)'}"/>`});
+  cs.forEach((w,i)=>{if(Math.abs(w*2-Math.round(w*2))<1e-9)g+=`<text x="${x0+(i+1)*cw}" y="${H-2}" text-anchor="middle">${w}</text>`});
+  g+=`<line class="t0" x1="${x0}" x2="${W}" y1="${z}" y2="${z}"/><text x="${x0-4}" y="12" text-anchor="end">${kind==='n'?p1(mx):'+'+mx.toFixed(2)}</text>${kind==='u'?`<text x="${x0-4}" y="${H-18}" text-anchor="end">−${mx.toFixed(2)}</text>`:''}`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="重量分布">${g}</svg>`}
+function tileMap(pv,N){const S=46,m=Object.fromEntries(pv.map(p=>[p.k,p]));let g='';
+  Object.entries(TILE).forEach(([p,[c,r]])=>{const x=m[p],v=x&&x.n?u(x):null;
+    g+=`<g ${x?`data-t="<b>${p}</b> ${f0(x.n)} 票（${p1(x.n/N)}）<br>单票净利 ${f3(v)}，净利 ${sg(x.net)}"`:''}><rect x="${c*S}" y="${r*S}" width="${S-3}" height="${S-3}" rx="5" fill="${x&&x.n>=20?heat(v):'var(--grid)'}"/>
+      <text x="${c*S+(S-3)/2}" y="${r*S+18}" text-anchor="middle" style="font-size:11px;font-weight:600;fill:var(--ink)">${p.slice(0,p==='内蒙古'||p==='黑龙江'?3:2)}</text><text x="${c*S+(S-3)/2}" y="${r*S+33}" text-anchor="middle" style="font-size:9.5px">${x?p1(x.n/N):''}</text></g>`});
+  return `<svg viewBox="0 0 ${10*S} ${8*S}" width="100%" role="img" aria-label="省份方块图">${g}</svg>`}
+function trend(ds,avg){if(!ds.length)return '';const W=1000,x0=52,cw=(W-x0-8)/ds.length,mx=Math.max(...ds.map(d=>d.n)),uu=ds.map(d=>d.n?(d.inc-d.cost)/d.n:null),uv=uu.filter(v=>v!=null),umin=Math.min(0,...uv),umax=Math.max(...uv,0.01);
+  const y1=v=>90-v/mx*80,y2=v=>190-(v-umin)/((umax-umin)||1)*80;let g='';
+  ds.forEach((d,i)=>g+=`<rect data-t="${d.label}：${f0(d.n)} 票，单票净利 ${uu[i]!=null?f3(uu[i]):'—'}" x="${x0+i*cw+1}" y="${y1(d.n)}" width="${Math.max(cw-2,1)}" height="${90-y1(d.n)}" rx="2" fill="var(--c1)"/>`);
+  g+=`<text x="${x0-4}" y="14" text-anchor="end">${f0(mx)}</text><line class="t0" x1="${x0}" x2="${W}" y1="${y2(0)}" y2="${y2(0)}"/><line x1="${x0}" x2="${W}" y1="${y2(avg)}" y2="${y2(avg)}" stroke="var(--muted)" stroke-dasharray="4 3"/>`;
+  g+=`<polyline fill="none" stroke="var(--c2)" stroke-width="2" points="${ds.map((d,i)=>uu[i]==null?'':`${x0+i*cw+cw/2},${y2(uu[i])}`).join(' ')}"/><text x="${x0-4}" y="${y2(umax)+4}" text-anchor="end">${umax.toFixed(2)}</text><text x="${x0-4}" y="${y2(umin)+4}" text-anchor="end">${umin.toFixed(2)}</text>`;
+  const ticks=ds.length<=12?ds.map((_,i)=>i):[0,Math.floor(ds.length/3),Math.floor(ds.length*2/3),ds.length-1];
+  ticks.forEach(i=>g+=`<text x="${x0+i*cw+cw/2}" y="206" text-anchor="middle">${ds[i].tick}</text>`);
+  return `<svg viewBox="0 0 ${W} 210" width="100%" role="img" aria-label="趋势">${g}</svg>`}
+
+/* 把接口数据整理成本期 / 上期明细 */
+function prepare(D){const I=Object.fromEntries(D.cols.map((k,i)=>[k,i]));
+  const rows=D.cells.map(a=>{const o={cur:!!a[I.cur],prov:short(a[I.prov]),w:a[I.w],n:a[I.n],inc:a[I.inc],base:a[I.base],bb:a[I.bb],zc:a[I.zc],pol:a[I.pol],op:a[I.op],pub:a[I.pub],wt:a[I.wt]};
+    o.online=o.base+o.bb+o.zc+o.pol;o.cost=o.online+o.op+o.pub;o.gross=o.inc-o.online;o.net=o.inc-o.cost;o.b=bandOf(o.w);return o});
+  const cur=rows.filter(r=>r.cur),prev=rows.filter(r=>!r.cur);return {cur,prev,S:sum(cur),S0:prev.length?sum(prev):null}}
+
+function html(D,opt={}){
+  const {cur,prev,S,S0}=prepare(D),P=D.profile||{},Q=D.quote||{},per=D.period,mapType=opt.map||'tile';
+  const days=D.days||1,sig=P.signals||{},eff=P.eff||{},tags=(sig.tags||[]).map(t=>t.key);
+  const pv=by(cur,r=>r.prov).sort((a,b)=>b.n-a.n),bd=BANDS.map((x,i)=>({k:i,l:x[2],...sum(cur.filter(r=>r.b===i))}));
+  const pub1=S.n?S.pub/S.n:0,idle=(D.idle&&D.idle.perTicket)||0,full=S.cost/S.n,floor=full-pub1-idle,sugg=full+0.10,price=S.inc/S.n;
+  const chg=(a,b,f=f3)=>b==null?'':`<em class="${cls(a-b)}">较上期 ${f(a-b)}</em>`;
+  const posP=pv.filter(p=>p.net>0).sort((a,b)=>b.net-a.net),negP=pv.filter(p=>p.net<0).sort((a,b)=>a.net-b.net),mainB=bd.slice().sort((a,b)=>b.n-a.n)[0],negB=bd.filter(b=>b.n&&b.net<0).sort((a,b)=>a.net-b.net);
+  const nm=xs=>xs.slice(0,3).map(p=>`${p.k}（${sg(p.net)}）`).join('、');
+  const say=[];
+  say.push(S.net>=0?`${esc(per.label)}盈利 <b>${sg(S.net)}</b> 元，净利率 <b>${pr(S.net,S.inc)}</b>，单票净利 ${f3(u(S))}${S0?`；比上期${u(S)>=u(S0)?'提高':'下降'} ${Math.abs(u(S)-u(S0)).toFixed(3)} 元/票`:''}。`
+    :`${esc(per.label)}亏损 <b class="neg">${sg(S.net)}</b> 元：单票实收 ${d3(price)} 比全成本 ${d3(full)} 低 ${Math.abs(price-full).toFixed(3)} 元，${price>=floor?`但仍高于挽留底线 ${d3(floor)}，只赚边际。`:`已低于挽留底线 ${d3(floor)}。`}`);
+  say.push(`利润主要来自 ${nm(posP)||'—'}；${negP.length?`亏在 ${nm(negP)}。`:'没有亏损的流向。'}`);
+  if(mainB&&mainB.n)say.push(`以 ${mainB.l}kg 为主（占 ${p1(mainB.n/S.n)}，单票 ${f3(u(mainB))}）${negB.length?`；${negB.slice(0,2).map(b=>`${b.l}kg 亏 ${sg(b.net)}`).join('、')}`:''}。`);
+  if(Math.abs(eff.policy||0)>=0.05)say.push(`专属政策让单票成本${eff.policy<0?'低':'高'} ${Math.abs(eff.policy).toFixed(3)} 元（与网点同类件比）。`);
+  if(tags.includes('drop'))say.push(`<b class="neg">件量下滑</b>：近 7 天日均是前 23 天的 ${p1(sig.trend)}。`);
+  if(D.type==='K2')say.push(`K2 月结：网点每月先垫资约 <b>${wan(S.inc/days*30)}</b> 元。`);
+  const costs=(D.items||[]).filter(x=>x.mode==='ticket'&&(!x.end||x.end>=per.from.slice(0,7))&&(!x.start||x.start<=per.to.slice(0,7))).map(x=>`${esc(x.name.replace(/（.*$/,''))} ${(+x.amount).toFixed(2)}${x.start||x.end?`（${x.start||'起'}~${x.end||'今'}）`:''}`);
+  const quoteName=(Q.periods||[]).map(p=>p.quote).filter(Boolean)[0]||((Q.tables||[])[0]||{}).name||'无';
+  // 摘要
+  let h=`<section class="pg"><div class="sub">瑞安二部 · 客户利润分析报告</div><h1>${esc(D.name)}</h1>
+   <div class="meta"><span>类型 <b>${esc(D.typeLabel)}</b>${D.typeManual?'（手工指定）':''}</span><span>期间 <b>${esc(per.from)} ~ ${esc(per.to)}</b>（${esc(per.label)}，数据 ${days} 天；对比 ${esc(per.prevLabel)}）</span><span>系统报价 <b>${esc(quoteName)}</b></span></div>
+   <div class="kpis">
+    <div class="kpi"><span>票数</span><b>${f0(S.n)}</b><i>日均 ${f0(S.n/days)} ${S0?chg(S.n/days,S0.n/(D.prevDays||1),v=>(v>=0?'+':'−')+f0(Math.abs(v))+'/天'):''}</i></div>
+    <div class="kpi"><span>收入</span><b>${wan(S.inc)}</b><i>单票实收 ${d3(price)} ${S0?chg(price,S0.inc/S0.n):''}</i></div>
+    <div class="kpi"><span>毛利 / 毛利率</span><b class="${cls(S.gross)}">${wan(S.gross)}</b><i>毛利率 <b>${pr(S.gross,S.inc)}</b> · 收入 − 线上成本</i></div>
+    <div class="kpi"><span>净利 / 净利率</span><b class="${cls(S.net)}">${wan(S.net)}</b><i>净利率 <b>${pr(S.net,S.inc)}</b> · 单票 ${f3(u(S))} ${S0?chg(u(S),u(S0)):''}</i></div></div>
+   <ul class="say">${say.map(x=>`<li>${x}</li>`).join('')}</ul>
+   <div class="caveat">口径：收入 = 总部盈亏明细网点收入（不含增值费）；线上成本 = 出港账单中转派费 + 面单 + 包月费（按票数）+ 面单政策（负数为补贴）；线下成本按「数据与设置」里的参数：${costs.join('、')||'未设置'} 元/票。出港账单以系统最新导入版本为准；面单政策每月 8~12 日回算上月，回算前的数字会小幅变动。不含集团直链件、散件直链件。</div></section>`;
+  // 一、价格与报价
+  const q=(Q.tables||[])[0];let ptab='<p class="mut">没有系统报价。</p>';
+  if(q){const inSeg=(ps,lo,hi)=>cur.some(r=>ps.includes(r.prov)&&r.w>lo+1e-9&&r.w<=hi+1e-9);
+    const segs=[...new Set(q.zones.flatMap(z=>z.ranges.filter(r=>r.hi<99&&inSeg(z.provinces.map(short),r.lo,r.hi)).map(r=>r.lo+'|'+r.hi)))].map(s=>s.split('|').map(Number)).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+    const extra=q.zones.flatMap(z=>z.ranges.filter(r=>r.hi>=99).map(r=>`${z.name} ${rangeLabel(r.lo,r.hi)}：${r.text}`));
+    ptab=`<div class="tw"><table class="ptab"><tr><th>分区（省份）</th>${segs.map(s=>`<th>${rangeLabel(s[0],s[1])}</th>`).join('')}</tr>`+q.zones.filter(z=>cur.some(r=>z.provinces.map(short).includes(r.prov))).map(z=>{const ps=z.provinces.map(short);
+      return `<tr><td><b>${esc(z.name)}</b><div class="zp">${ps.map(esc).join('、')}</div></td>`+segs.map(([lo,hi])=>{const rg=z.ranges.find(r=>r.lo===lo&&r.hi===hi);if(!rg)return '<td></td>';
+        const xs=sum(cur.filter(r=>ps.includes(r.prov)&&r.w>lo+1e-9&&r.w<=hi+1e-9));if(!xs.n)return `<td class="c"><b>${esc(rg.text)}</b><span class="mut">无票</span></td>`;
+        const v=u(xs);return `<td class="c" data-t="${esc(z.name)} ${rangeLabel(lo,hi)}：${f0(xs.n)} 票<br>实收 ${d3(xs.inc/xs.n)}，成本 ${d3(xs.cost/xs.n)}，单票 ${f3(v)}<br>净利 ${sg(xs.net)}" style="background:${heat(v)}"><b>${esc(rg.text)}</b>${f0(xs.n)} 票 · 成本 ${d3(xs.cost/xs.n)}<br><span class="${cls(v)}">${f3(v)}</span></td>`}).join('')+'</tr>'}).join('')+'</table></div>'+(extra.length?`<div class="hint" style="margin-top:4px">续重计价：${extra.map(esc).join('；')}</div>`:'')}
+  const qline=Q.error?`报价核对未完成：${esc(Q.error)}`:`报价核对：${f0(Q.n)} 票里 ${f0(Q.ok)} 票与系统报价一致（${pr(Q.ok,Q.n)}）${Q.none?`，${f0(Q.none)} 票没有系统报价`:''}，差额合计 ${sg(Q.diff)} 元。`;
+  h+=`<section class="pg"><h2>一、价格与报价<small>系统报价逐格对照：价格、票数、成本、单票净利（绿赚红亏）</small></h2>
+   <div class="lines"><div><span>当前单票实收</span><b>${d3(price)}</b></div><div><span>挽留底线</span><b>${d3(floor)}</b></div><div><span>全成本</span><b>${d3(full)}</b></div><div><span>建议价（全成本 + 0.10）</span><b>${d3(sugg)}</b></div></div>
+   <div class="hint">挽留底线 = 全成本 − 公共成本 ${pub1.toFixed(2)} − 闲置费缺口分摊 ${idle.toFixed(2)}（${esc(D.idle&&D.idle.month||'当月')}）。${qline}</div>${ptab}</section>`;
+  // 二、成本结构
+  const steps=[['收入',S.inc/S.n,1],['中转 + 派费',-S.base/S.n],['面单成本',-S.bb/S.n],['包月费',-S.zc/S.n],['面单政策（补贴）',-S.pol/S.n],['毛利',S.gross/S.n,1],['线下操作',-S.op/S.n],['公共成本',-S.pub/S.n],['净利',S.net/S.n,1]];
+  const site=P.site||{},er=P.error?null:[['网点同类件平均成本',site.cost1,1],['重量结构',eff.weight],['流向结构',eff.flow],['专属政策',eff.policy],['其他（同格子费用差）',eff.other],['这个客户',P.cost1,1]];
+  h+=`<section class="pg"><h2>二、成本结构<small>每票钱是怎么花掉的；和网点同类件比贵在哪</small></h2><div class="g2">
+    <div class="box"><h3>单票利润瀑布（元/票）</h3>${waterfall(steps)}</div>
+    <div class="box"><h3>与网点同类件比较（元/票）</h3>${er?`<div class="hint">从网点同类件平均成本出发，逐项拆到这个客户</div>${waterfall(er)}`:`<p class="mut">${esc(P.error)}</p>`}</div></div></section>`;
+  // 三、重量段
+  const hist=by(cur,r=>Math.min(r.w,5.1)).sort((a,b)=>a.k-b.k),mxB=Math.max(...bd.map(x=>Math.abs(x.net)));
+  h+=`<section class="pg"><h2>三、重量段分析<small>每 0.1kg 的票数、利润，以及政策断崖</small></h2>
+    <div class="box"><h3>每 0.1kg 票数分布</h3><div class="hint">虚线 = 政策断崖 1.0 / 1.5 / 2.0 / 3.0kg</div>${histo(hist,S.n,r=>r.n/S.n,'n')}</div>
+    <div class="box"><h3>每 0.1kg 单票净利</h3><div class="hint">票数少于 30 的格子不画</div>${histo(hist,S.n,r=>r.n>=30?u(r):null,'u')}</div>
+    <h3>按重量段汇总</h3><table><tr><th>重量段</th><th>票数</th><th>占比</th><th>单票实收</th><th>单票成本</th><th>单票净利</th><th>净利</th><th>利润贡献</th>${S0?'<th>占比较上期</th>':''}</tr>${bd.filter(b=>b.n).map(b=>{const b0=S0?sum(prev.filter(r=>r.b===b.k)):null,dv=S0?b.n/S.n-b0.n/S0.n:0;
+      return `<tr><td>${b.l}kg</td><td>${f0(b.n)}</td><td>${p1(b.n/S.n)}</td><td>${d3(b.inc/b.n)}</td><td>${d3(b.cost/b.n)}</td><td class="${cls(b.net)}">${f3(u(b))}</td><td class="${cls(b.net)}">${sg(b.net)}</td><td>${barCell(b.net,mxB)}</td>${S0?`<td class="${cls(dv)}">${(dv>=0?'+':'−')+Math.abs(dv*100).toFixed(1)}pp</td>`:''}</tr>`}).join('')}</table>
+    <div class="hint" style="margin-top:6px">1.3~1.5kg 临界占比 ${p1(sig.near15||0)}${sig.dw!=null?`；近 7 天均重比前期${sig.dw>=0?'重':'轻'} ${Math.abs(sig.dw).toFixed(2)}kg`:''}。</div></section>`;
+  // 四、流向
+  const regs=by(cur,r=>REG[r.prov]||'其他').sort((a,b)=>b.n-a.n);
+  const map=mapType==='geo'&&root.CReportGeo?root.CReportGeo(pv,S.n,heat):tileMap(pv,S.n);
+  h+=`<section class="pg"><h2>四、流向分析<small>颜色 = 单票净利，数字 = 票数占比</small></h2><div class="g2">
+    <div class="box">${map}<div class="legend"><span><i style="background:${heat(-0.5)}"></i>亏 0.5 以上</span><span><i style="background:${heat(-0.15)}"></i>小亏</span><span><i style="background:${heat(0)}"></i>持平</span><span><i style="background:${heat(0.15)}"></i>小赚</span><span><i style="background:${heat(0.5)}"></i>赚 0.5 以上</span></div></div>
+    <div class="box"><h3>区域汇总</h3><table><tr><th>区域</th><th>占比</th><th>单票实收</th><th>单票成本</th><th>单票净利</th><th>净利</th></tr>${regs.map(r=>`<tr><td>${r.k}</td><td>${p1(r.n/S.n)}</td><td>${d3(r.inc/r.n)}</td><td>${d3(r.cost/r.n)}</td><td class="${cls(r.net)}">${f3(u(r))}</td><td class="${cls(r.net)}">${sg(r.net)}</td></tr>`).join('')}</table>
+      <h3>盈利最多 / 亏损最多的省份</h3><table><tr><th>省份</th><th>票数</th><th>均重</th><th>单票净利</th><th>净利</th></tr>${[...posP.slice(0,5),...negP.slice(0,5)].map(p=>`<tr><td>${p.k}</td><td>${f0(p.n)}</td><td>${(p.wt/p.n).toFixed(2)}</td><td class="${cls(p.net)}">${f3(u(p))}</td><td class="${cls(p.net)}">${sg(p.net)}</td></tr>`).join('')}</table></div></div></section>`;
+  // 五、流向 × 重量段
+  const bcols=BANDS.map((x,i)=>i).filter(i=>bd[i].n/S.n>=0.003),rowsP=pv.filter(p=>p.n/S.n>=0.004);
+  h+=`<section class="pg"><h2>五、流向 × 重量段<small>每格：单票净利（颜色）和票数；一眼看出哪个省的哪一段在亏</small></h2><div class="hint">只列票数占比 ≥ 0.4% 的省份和 ≥ 0.3% 的重量段；灰格 = 票数不足 20，不着色。</div>
+    <div class="tw"><table class="heat"><tr><th></th>${bcols.map(i=>`<th>${BANDS[i][2]}kg</th>`).join('')}<th>合计</th></tr>${rowsP.map(p=>`<tr><td class="p">${p.k}</td>${bcols.map(i=>{const x=sum(p.rows.filter(r=>r.b===i));
+      if(!x.n)return '<td></td>';const v=u(x);return x.n<20?`<td class="mut" style="background:var(--grid)">${x.n}</td>`:`<td style="background:${heat(v)}" data-t="${p.k} ${BANDS[i][2]}kg：${f0(x.n)} 票<br>实收 ${d3(x.inc/x.n)}，成本 ${d3(x.cost/x.n)}<br>单票 ${f3(v)}，净利 ${sg(x.net)}"><b>${f3(v).replace(/^\+/,'')}</b><br>${f0(x.n)}</td>`}).join('')}
+      <td style="background:${heat(u(p))}"><b>${f3(u(p)).replace(/^\+/,'')}</b><br>${f0(p.n)}</td></tr>`).join('')}</table></div></section>`;
+  // 六、趋势、调价、风险
+  const loss=[];if(q)q.zones.forEach(z=>{const ps=z.provinces.map(short);z.ranges.filter(r=>r.hi<99).forEach(rg=>{const xs=sum(cur.filter(r=>ps.includes(r.prov)&&r.w>rg.lo+1e-9&&r.w<=rg.hi+1e-9));
+    if(xs.n>=100&&xs.net<0){const need=(xs.cost-xs.inc)/xs.n+0.10;loss.push({z:z.name,rg,n:xs.n,v:u(xs),net:xs.net,need,gain:need*xs.n})}})});
+  loss.sort((a,b)=>a.net-b.net);
+  const dl=(D.daily||[]).map(([d,n,inc,cost])=>({d,n,inc,cost}));let tr=dl.map(x=>({...x,label:x.d,tick:x.d.slice(5)})),tname='每天';
+  if(per.kind==='quarter'){const m=new Map;dl.forEach(x=>{const k=x.d.slice(0,7),o=m.get(k)||{n:0,inc:0,cost:0};o.n+=x.n;o.inc+=x.inc;o.cost+=x.cost;m.set(k,o)});tr=[...m].map(([k,o])=>({...o,label:k,tick:k}));tname='每月'}
+  const risks=[tags.includes('drop')?`件量下滑：近 7 天日均 ${f0(sig.recent)} 票，前 23 天 ${f0(sig.before)} 票（${p1(sig.trend)}）。`:'',
+    (sig.near15||0)>=0.05?`1.3~1.5kg 占 ${p1(sig.near15)}，越过 1.5kg 政策少返，成本会跳涨。`:'',D.type==='K2'?`月结垫资约 ${wan(S.inc/days*30)} 元/月，注意回款周期。`:'',
+    Q.n&&Q.ok/Q.n<0.98?`报价核对有 ${f0(Q.n-Q.ok)} 票与系统报价不一致，差额 ${sg(Q.diff)} 元。`:''].filter(Boolean);
+  h+=`<section class="pg"><h2>六、趋势、调价建议与风险</h2>
+    <div class="box"><h3>${tname}票数与单票净利</h3><div class="hint">上：票数；下：单票净利（虚线 = 期间平均）</div>${trend(tr,u(S))}</div>
+    <h3>调价建议（亏损的报价格子）</h3><div class="hint">票数 ≥ 100、单票亏损的分区 × 重量段；建议涨到「全成本 + 0.10」</div>
+    ${loss.length?`<table><tr><th>分区</th><th>重量段</th><th>现价</th><th>票数</th><th>单票净利</th><th>净利</th><th>建议每票涨</th><th>调价后利润增加</th></tr>${loss.slice(0,10).map(x=>`<tr><td>${esc(x.z)}</td><td>${rangeLabel(x.rg.lo,x.rg.hi)}</td><td>${esc(x.rg.text)}</td><td>${f0(x.n)}</td><td class="neg">${f3(x.v)}</td><td class="neg">${sg(x.net)}</td><td>+${x.need.toFixed(2)}</td><td class="pos">${sg(x.gain)}</td></tr>`).join('')}</table>`:'<p class="mut">没有亏损的报价格子。</p>'}
+    <h3>风险提示</h3><ul class="say">${(risks.length?risks:['暂无明显风险。']).map(x=>`<li>${x}</li>`).join('')}</ul></section>`;
+  return `<div class="crp">${h}</div>`;
+}
+
+/* Excel：摘要、省份 × 重量段、0.1kg、每日、报价格子 */
+function sheets(D){const {cur,S,S0}=prepare(D),r4=v=>Math.round((v||0)*1e4)/1e4,r2=v=>Math.round((v||0)*100)/100;
+  const line=x=>[x.n,r2(x.inc),r2(x.online),r2(x.op+x.pub),r2(x.cost),r2(x.gross),r2(x.net),x.inc?r4(x.gross/x.inc):'',x.inc?r4(x.net/x.inc):'',r4(x.inc/x.n),r4(x.cost/x.n),r4(x.net/x.n),r4(x.wt/x.n)];
+  const H=['票数','收入','线上成本','线下成本','真实成本','毛利','净利','毛利率','净利率','单票实收','单票成本','单票净利','均重kg'];
+  const out=[{name:'摘要',headers:['项目','期间'].concat(H),rows:[['本期',D.period.label].concat(line(S))].concat(S0?[['上期',D.period.prevLabel].concat(line(S0))]:[])}];
+  out.push({name:'省份×重量段',headers:['省份','重量段'].concat(H),rows:by(cur,r=>r.prov+'|'+r.b).sort((a,b)=>b.n-a.n).map(x=>{const [p,b]=x.k.split('|');return [p,BANDS[+b][2]].concat(line(x))})});
+  out.push({name:'每0.1kg',headers:['重量格(kg)'].concat(H),rows:by(cur,r=>r.w).sort((a,b)=>a.k-b.k).map(x=>[x.k].concat(line(x)))});
+  out.push({name:'每日',headers:['日期','票数','收入','真实成本','净利','单票净利'],rows:(D.daily||[]).map(([d,n,inc,cost])=>[d,n,r2(inc),r2(cost),r2(inc-cost),n?r4((inc-cost)/n):''])});
+  const q=((D.quote||{}).tables||[])[0];
+  if(q)out.push({name:'报价格子',headers:['分区','重量段','报价','票数','单票实收','单票成本','单票净利','净利'],rows:q.zones.flatMap(z=>{const ps=z.provinces.map(short);return z.ranges.map(rg=>{const x=sum(cur.filter(r=>ps.includes(r.prov)&&r.w>rg.lo+1e-9&&r.w<=rg.hi+1e-9));
+    return [z.name,rangeLabel(rg.lo,rg.hi),rg.text,x.n,x.n?r4(x.inc/x.n):'',x.n?r4(x.cost/x.n):'',x.n?r4(x.net/x.n):'',r2(x.net)]})})});
+  return out}
+
+/* 悬停提示（系统内与独立页都用） */
+function bindTips(el){let tip=document.getElementById('crpTip');if(!tip){tip=document.createElement('div');tip.id='crpTip';tip.style.cssText='position:fixed;pointer-events:none;background:#fff;color:#1b2130;border:1px solid #e2e5eb;box-shadow:0 4px 14px rgba(0,0,0,.12);border-radius:8px;padding:7px 10px;font-size:12px;display:none;z-index:99;max-width:320px';document.body.append(tip)}
+  el.querySelectorAll('[data-t]').forEach(e=>{e.addEventListener('mousemove',ev=>{tip.innerHTML=e.dataset.t;tip.style.display='block';tip.style.left=Math.min(ev.clientX+14,innerWidth-330)+'px';tip.style.top=(ev.clientY+14)+'px'});e.addEventListener('mouseleave',()=>tip.style.display='none')})}
+function ensureCss(){if(!document.getElementById('crpCss')){const s=document.createElement('style');s.id='crpCss';s.textContent=CSS;document.head.append(s)}}
+
+root.CReport={html,sheets,bindTips,ensureCss,BANDS,short};
+})(typeof window!=='undefined'?window:globalThis);
+
+;
+// v34-creportpage.js
+/* 「客户报告」页：选客户、期间（按天 / 按月 / 按季度）、流向图样式；预览、导出 PDF（服务端 Chrome）、打印、导出 Excel、改客户类型。 */
+const CR={status:null,list:null,listKey:null,l1:'',kind:'month',month:'',quarter:'',from:'',to:'',map:'tile',data:null,loading:false,error:null,seq:0,pdfBusy:false};
+function crMonths(){const s=CR.status;if(!s?.from)return [];const out=[];let [y,m]=s.from.slice(0,7).split('-').map(Number);const [ey,em]=s.to.slice(0,7).split('-').map(Number);
+  while(y<ey||(y===ey&&m<=em)){out.push(`${y}-${String(m).padStart(2,'0')}`);m++;if(m>12){m=1;y++}}return out.reverse()}
+function crQuarters(){return [...new Set(crMonths().map(m=>`${m.slice(0,4)}-Q${Math.ceil(+m.slice(5)/3)}`))]}
+function crReq(){const r={l1:CR.l1,kind:CR.kind};if(CR.kind==='month')r.month=CR.month;else if(CR.kind==='quarter')r.quarter=CR.quarter;else{r.from=CR.from;r.to=CR.to}return r}
+function crRange(){if(CR.kind==='month'){const [y,m]=CR.month.split('-').map(Number);return [CR.month+'-01',`${CR.month}-${String(new Date(Date.UTC(y,m,0)).getUTCDate()).padStart(2,'0')}`]}
+  if(CR.kind==='quarter'){const y=+CR.quarter.slice(0,4),q=+CR.quarter.slice(-1);return [`${y}-${String(3*q-2).padStart(2,'0')}-01`,`${y}-${String(3*q).padStart(2,'0')}-${String(new Date(Date.UTC(y,3*q,0)).getUTCDate()).padStart(2,'0')}`]}
+  return [CR.from,CR.to]}
+async function crInit(){CR.loading=true;render();try{CR.status=await api('profit/status');if(!CR.status.days)throw Error('尚无盈亏数据，请先同步盈亏明细');
+    const ms=crMonths(),last=CR.status.to,full=ms.find(m=>{const [y,mo]=m.split('-').map(Number);return `${m}-${String(new Date(Date.UTC(y,mo,0)).getUTCDate()).padStart(2,'0')}`<=last});
+    CR.month=CR.month||full||ms[0];CR.quarter=CR.quarter||`${CR.month.slice(0,4)}-Q${Math.ceil(+CR.month.slice(5)/3)}`;CR.to=CR.to||last;CR.from=CR.from||last.slice(0,8)+'01';await crList()}
+  catch(e){CR.error=e.message}finally{CR.loading=false;render()}}
+async function crList(){const [a,b]=crRange(),key=a+b;if(CR.listKey===key)return;CR.listKey=key;
+  try{const d=await api('profit/customers',{from:a,to:b,biz:'nodirect'}),I=Object.fromEntries(d.cols.map((k,i)=>[k,i])),m=new Map;
+    d.rows.forEach(r=>{const k=r[I.l1];if(!k||k==='-')return;m.set(k,(m.get(k)||0)+r[I.n])});CR.list=[...m].sort((x,y)=>y[1]-x[1])}catch(e){CR.list=[];toast(e.message)}}
+async function crLoad(){if(!CR.l1){toast('请先选择客户');return}const g=++CR.seq;CR.loading=true;CR.error=null;render();
+  try{const d=await api('creport/report',crReq());if(g!==CR.seq)return;CR.data=d}catch(e){if(g===CR.seq){CR.error=e.message;CR.data=null}}finally{if(g===CR.seq){CR.loading=false;render()}}}
+async function crPdf(){if(!CR.data||CR.pdfBusy)return;CR.pdfBusy=true;render();
+  try{const res=await fetch('/api/v2/creport/pdf',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':st.token},body:JSON.stringify({...crReq(),map:CR.map})});
+    if(!res.ok)throw Error((await res.json()).error||'生成 PDF 失败');const url=URL.createObjectURL(await res.blob()),a=document.createElement('a');a.href=url;a.download=`客户利润分析报告-${CR.data.name}-${CR.data.period.label}.pdf`;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},1000)}
+  catch(e){toast(e.message)}finally{CR.pdfBusy=false;render()}}
+function crPrintUrl(){const q=new URLSearchParams({...crReq(),map:CR.map});return '/creport.html?'+q}
+function renderCReport(){
+  if(!CR.status&&!CR.loading&&!CR.error){crInit();return}
+  const ms=crMonths(),qs=crQuarters(),types=CR.data?.types||{K1:'K1 预付款充值客户',K2:'K2 月结客户',CK:'CK 窗口客户',OT:'其他直营客户',SM:'业务员',A:'承包区',XS:'其他下级网点',NO:'无对象'};
+  const per=CR.kind==='month'?`<select id="crMonth" class="btn" aria-label="月份">${ms.map(m=>opt(m,m===CR.month,m.replace('-',' 年 ')+' 月')).join('')}</select>`
+    :CR.kind==='quarter'?`<select id="crQuarter" class="btn" aria-label="季度">${qs.map(q=>opt(q,q===CR.quarter,q.replace('-Q',' 年第 ')+' 季度')).join('')}</select>`
+    :`<input id="crFrom" class="btn" type="date" value="${esc(CR.from)}" aria-label="开始日期"> 至 <input id="crTo" class="btn" type="date" value="${esc(CR.to)}" aria-label="结束日期">`;
+  const head=`<section class="panel"><div class="panel-head"><h2>客户利润分析报告</h2><span class="hint">单个客户的价格、成本结构、重量段、流向和调价建议，并与上一期对比</span></div>
+   <div class="cr-bar"><label>客户 <input id="crName" class="btn" list="crNames" value="${esc(CR.l1)}" placeholder="输入或选择结算对象" style="min-width:220px"></label>
+    <datalist id="crNames">${(CR.list||[]).slice(0,800).map(([k,n])=>`<option value="${esc(k)}">${int(n)} 票</option>`).join('')}</datalist>
+    <span class="seg">${[['day','按天'],['month','按月'],['quarter','按季度']].map(([k,v])=>`<button data-crkind="${k}" aria-pressed="${CR.kind===k}">${v}</button>`).join('')}</span>${per}
+    <label>流向图 <select id="crMap" class="btn"><option value="tile" ${CR.map==='tile'?'selected':''}>省份方块图</option><option value="geo" ${CR.map==='geo'?'selected':''} ${window.CReportGeo?'':'disabled'}>真实地图轮廓${window.CReportGeo?'':'（地图数据未安装）'}</option></select></label>
+    ${btn(CR.loading?'正在生成…':'生成报告','data-crgen'+(CR.loading?' disabled':''))}
+    ${CR.data?btn(CR.pdfBusy?'正在生成 PDF…':'导出 PDF','data-crpdf'+(CR.pdfBusy?' disabled':''))+`<a class="btn" href="${esc(crPrintUrl())}" target="_blank" rel="noopener">打印</a>`+btn('导出 Excel','data-crxlsx'):''}</div>
+   ${CR.data?`<div class="cr-bar hint">客户类型：<select id="crType" class="btn" aria-label="客户类型">${Object.entries(types).map(([k,v])=>opt(k,k===CR.data.type,v)).join('')}</select>${CR.data.typeManual?`（手工指定，${btn('恢复自动','data-crtypeauto')}）`:'（按名称和结算对象类型自动判断，可手工改）'}</div>`:''}</section>`;
+  if(CR.error){$('#app').innerHTML=head+`<section class="panel" role="alert"><p>${esc(CR.error)}</p></section>`;return}
+  if(!CR.data){$('#app').innerHTML=head+`<section class="panel"><p class="hint" role="status">${CR.loading?'正在生成报告…':'选择客户和期间后点「生成报告」。'}</p></section>`;return}
+  CReport.ensureCss();$('#app').innerHTML=head+`<div class="cr-body${CR.loading?' pending':''}">${CReport.html(CR.data,{map:CR.map})}</div>`;CReport.bindTips($('#app .cr-body'));
+}
+document.addEventListener('click',async e=>{const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
+  if(d.crgo!==undefined){st.page='creport';CR.l1=d.crgo;CR.data=null;if(!CR.status){await crInit()}crLoad();return}
+  if(st.page!=='creport')return;
+  if(d.crkind){CR.kind=d.crkind;CR.listKey=null;crList().then(render);render();return}
+  if(d.crgen!==undefined){CR.l1=($('#crName')?.value||'').trim();crLoad();return}
+  if(d.crpdf!==undefined){crPdf();return}
+  if(d.crxlsx!==undefined){pfDownload(CReport.sheets(CR.data),`客户利润分析-${CR.data.name}-${CR.data.period.label}.xlsx`);return}
+  if(d.crtypeauto!==undefined){try{await api('creport/type',{l1:CR.data.name,type:''});crLoad()}catch(x){toast(x.message)}return}
+});
+document.addEventListener('change',async e=>{if(st.page!=='creport')return;const id=e.target.id,v=e.target.value;
+  if(id==='crMonth'){CR.month=v;CR.listKey=null;await crList();render()}else if(id==='crQuarter'){CR.quarter=v;CR.listKey=null;await crList();render()}
+  else if(id==='crFrom'||id==='crTo'){CR[id==='crFrom'?'from':'to']=v;CR.listKey=null;await crList();render()}
+  else if(id==='crName')CR.l1=v.trim();
+  else if(id==='crMap'){CR.map=v;render()}
+  else if(id==='crType'){try{await api('creport/type',{l1:CR.data.name,type:v});crLoad()}catch(x){toast(x.message)}}
+});
