@@ -165,8 +165,18 @@ function html(D,opt={}){
     <div class="box"><h3>调价建议（亏损的报价格子）</h3><div class="hint">票数 ≥ 100、单票亏损的分区 × 重量段；建议涨到「全成本 + 0.10」</div>
     ${loss.length?`<table><tr><th>分区</th><th>重量段</th><th>现价</th><th>票数</th><th>单票净利</th><th>净利</th><th>建议每票涨</th><th>调价后利润增加</th></tr>${loss.slice(0,10).map(x=>`<tr><td>${esc(x.z)}</td><td>${rangeLabel(x.rg.lo,x.rg.hi)}</td><td>${esc(x.rg.text)}</td><td>${f0(x.n)}</td><td class="neg">${f3(x.v)}</td><td class="neg">${sg(x.net)}</td><td>+${x.need.toFixed(2)}</td><td class="pos">${sg(x.gain)}</td></tr>`).join('')}</table>`:'<p class="mut">没有亏损的报价格子。</p>'}</div>
     <h3>风险提示</h3><ul class="say">${(risks.length?risks:['暂无明显风险。']).map(x=>`<li>${x}</li>`).join('')}</ul></section>`;
+  h+=repriceSection(D,q);
   return `<div class="crp">${h}</div>`;
 }
+/* 七、调价空间（需要 RP 算法；独立打印页会一并加载 v34-reprice.js） */
+function repriceSection(D,q){const R=root.RP,RD=D.reprice;if(!R||!RD||RD.error||!q)return '';const M=R.model(RD,q);if(!M)return '';
+  const d=R.defaults(M),T=M.NET<0?0:0.05,rooms=R.TARGETS.map(([k,v])=>({k,v,...R.room(M,d.adj,v)})),bal=R.solve(M,T,'balance',d.adj,d.step,0.5,true),two=R.solve(M,T,'two',d.adj,d.step,0.5,true);
+  if(!bal)return '';const ml=m=>m.slice(5)+' 月',f2=v=>Math.abs(v)<0.005?'+0.00':(v>=0?'+':'−')+Math.abs(v).toFixed(2);
+  return `<section class="pg"><h2>七、调价空间<small>按最近 3 个月（${M.months.map(ml).join('、')}）的流向 × 重量段；只动${[...d.adj].map(esc).join('、')}；取整 ${d.step} 元，单格涨降 ≤ 0.5，稳健</small></h2>
+   <table><tr><th>目标</th>${M.months.map(m=>`<th>按 ${ml(m)}结构</th>`).join('')}<th>3 个月最紧</th><th>结论</th></tr>${rooms.map(x=>`<tr><td>${x.k}（${f2(x.v)}）</td>${M.months.map(m=>`<td class="${x.byMonth[m]==null?'mut':x.byMonth[m]<=0?'pos':'neg'}">${x.byMonth[m]==null?'—':f3(x.byMonth[m])}</td>`).join('')}<td class="${x.worst<=0?'pos':'neg'}"><b>${f3(x.worst)}</b></td><td>${x.worst<=0?`通票最多降 ${Math.abs(x.worst).toFixed(2)} 元`:`通票至少涨 ${x.worst.toFixed(2)} 元`}</td></tr>`).join('')}</table>
+   <h3>推荐方式：平衡（目标单票净利 ${f2(T)}）</h3><table><tr><th>方式</th>${Object.keys(bal.zd).map(z=>`<th>${esc(z)}</th>`).join('')}<th>客户平均每票</th><th>调后月净利</th>${M.NET<0?'<th>亏损减少</th>':''}</tr>
+   ${[['平衡',bal],['一二区 + 三区两档',two]].map(([n,r])=>`<tr><td>${n}</td>${Object.keys(bal.zd).map(z=>`<td class="${(r.zd[z]||0)>0?'neg':'pos'}">${f2(r.zd[z]||0)}</td>`).join('')}<td><b>${f3(r.avgD)}</b></td><td class="${cls(r.net)}">${sg(r.net/M.days*30)}</td>${M.NET<0?`<td>${Math.round(r.lossCut*100)}%</td>`:''}</tr>`).join('')}</table>
+   <ul class="say">${R.advice(M,rooms,bal,two).map(x=>`<li>${esc(x)}</li>`).join('')}</ul><div class="hint">逐格建议价、其他方式和手工调整在「客户报价」页的「调价预测」。</div></section>`}
 
 /* Excel：摘要、省份 × 重量段、0.1kg、每日、报价格子 */
 function sheets(D){const {cur,S,S0}=prepare(D),r4=v=>Math.round((v||0)*1e4)/1e4,r2=v=>Math.round((v||0)*100)/100;

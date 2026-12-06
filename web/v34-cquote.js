@@ -148,6 +148,7 @@ function cqDetail(){const c=CQ.cust;
   const t=cqTable();
   return `<section class="panel"><div class="panel-head"><h2>${esc(CQ.sel)} · 调价时段</h2><span class="hint">按天把实收与该客户每个系统报价版本逐票比对，吻合最多（≥ 90%）的版本就是当天实际执行的报价</span></div>${cqPeriods()}</section>
   <section class="panel"><div class="panel-head"><h2>价格表 · ${t?esc(t.name):'—'}</h2><span class="hint">${t?.src==='inferred'?`从实收反推：各省每个重量取票数最多的价格、断点投票、续重拟合，覆盖 ${pct(t.coverage)} 的票；带 ? 的省份样本少，分区仅供参考`:t?`系统报价 ${esc(t.begin)} ~ ${esc(t.end)}`:''}</span></div>${t?cqPriceTable(t):'<p class="hint">无价格表</p>'}</section>
+  ${t?rpPanel(t):''}
   <section class="panel"><div class="panel-head"><h2>报价测算</h2><span class="hint">以上面的价格表为当前价；改「新报价」即时看利润</span></div>${t?cqEstimatePanel(t):''}</section>
   ${cqDraftList((CQ.drafts||[]).filter(d=>d.customer===CQ.sel),'该客户的报价草稿')}
   ${c.samples.length?`<section class="panel"><div class="panel-head"><h2>例外单（前 50）</h2><span class="hint">实收与当天生效的系统报价不一致</span></div><div class="tw pf-scroll" style="max-height:320px"><table class="list"><thead><tr><th>运单号</th><th>揽收日</th><th>省份</th><th>结算重量</th><th>实收</th><th>系统应收</th><th>结果</th></tr></thead><tbody>

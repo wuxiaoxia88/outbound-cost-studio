@@ -621,3 +621,5 @@ table.list tr.sel td{background:color-mix(in srgb,var(--accent) 10%,transparent)
 .cr-body.pending{opacity:.55}.cr-body .crp{border-radius:12px}
 .cr-cust{flex:1 1 320px;min-width:260px;display:flex;flex-direction:column;gap:4px;align-self:flex-start}.cr-cust .lab b{color:var(--ink)}.cr-cust .combo{position:relative;flex:none;max-width:420px;width:100%}.cr-cust .search{width:100%}
 .cr-prog{margin-top:8px;font-size:13px;color:var(--ink2)}.cr-prog .bar{height:6px;border-radius:3px;background:var(--line2);overflow:hidden;margin-top:4px;max-width:420px}.cr-prog .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .5s}
+/* 调价预测 */
+.rp-pick td{background:var(--accent-soft)}.rp-lock{opacity:.6}.chip.rp-odd{border-color:var(--warn)}.rp-pt td{font-size:12px;line-height:1.45}

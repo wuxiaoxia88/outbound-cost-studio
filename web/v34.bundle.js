@@ -1282,6 +1282,7 @@ function cqDetail(){const c=CQ.cust;
   const t=cqTable();
   return `<section class="panel"><div class="panel-head"><h2>${esc(CQ.sel)} · 调价时段</h2><span class="hint">按天把实收与该客户每个系统报价版本逐票比对，吻合最多（≥ 90%）的版本就是当天实际执行的报价</span></div>${cqPeriods()}</section>
   <section class="panel"><div class="panel-head"><h2>价格表 · ${t?esc(t.name):'—'}</h2><span class="hint">${t?.src==='inferred'?`从实收反推：各省每个重量取票数最多的价格、断点投票、续重拟合，覆盖 ${pct(t.coverage)} 的票；带 ? 的省份样本少，分区仅供参考`:t?`系统报价 ${esc(t.begin)} ~ ${esc(t.end)}`:''}</span></div>${t?cqPriceTable(t):'<p class="hint">无价格表</p>'}</section>
+  ${t?rpPanel(t):''}
   <section class="panel"><div class="panel-head"><h2>报价测算</h2><span class="hint">以上面的价格表为当前价；改「新报价」即时看利润</span></div>${t?cqEstimatePanel(t):''}</section>
   ${cqDraftList((CQ.drafts||[]).filter(d=>d.customer===CQ.sel),'该客户的报价草稿')}
   ${c.samples.length?`<section class="panel"><div class="panel-head"><h2>例外单（前 50）</h2><span class="hint">实收与当天生效的系统报价不一致</span></div><div class="tw pf-scroll" style="max-height:320px"><table class="list"><thead><tr><th>运单号</th><th>揽收日</th><th>省份</th><th>结算重量</th><th>实收</th><th>系统应收</th><th>结果</th></tr></thead><tbody>
@@ -1664,8 +1665,18 @@ function html(D,opt={}){
     <div class="box"><h3>调价建议（亏损的报价格子）</h3><div class="hint">票数 ≥ 100、单票亏损的分区 × 重量段；建议涨到「全成本 + 0.10」</div>
     ${loss.length?`<table><tr><th>分区</th><th>重量段</th><th>现价</th><th>票数</th><th>单票净利</th><th>净利</th><th>建议每票涨</th><th>调价后利润增加</th></tr>${loss.slice(0,10).map(x=>`<tr><td>${esc(x.z)}</td><td>${rangeLabel(x.rg.lo,x.rg.hi)}</td><td>${esc(x.rg.text)}</td><td>${f0(x.n)}</td><td class="neg">${f3(x.v)}</td><td class="neg">${sg(x.net)}</td><td>+${x.need.toFixed(2)}</td><td class="pos">${sg(x.gain)}</td></tr>`).join('')}</table>`:'<p class="mut">没有亏损的报价格子。</p>'}</div>
     <h3>风险提示</h3><ul class="say">${(risks.length?risks:['暂无明显风险。']).map(x=>`<li>${x}</li>`).join('')}</ul></section>`;
+  h+=repriceSection(D,q);
   return `<div class="crp">${h}</div>`;
 }
+/* 七、调价空间（需要 RP 算法；独立打印页会一并加载 v34-reprice.js） */
+function repriceSection(D,q){const R=root.RP,RD=D.reprice;if(!R||!RD||RD.error||!q)return '';const M=R.model(RD,q);if(!M)return '';
+  const d=R.defaults(M),T=M.NET<0?0:0.05,rooms=R.TARGETS.map(([k,v])=>({k,v,...R.room(M,d.adj,v)})),bal=R.solve(M,T,'balance',d.adj,d.step,0.5,true),two=R.solve(M,T,'two',d.adj,d.step,0.5,true);
+  if(!bal)return '';const ml=m=>m.slice(5)+' 月',f2=v=>Math.abs(v)<0.005?'+0.00':(v>=0?'+':'−')+Math.abs(v).toFixed(2);
+  return `<section class="pg"><h2>七、调价空间<small>按最近 3 个月（${M.months.map(ml).join('、')}）的流向 × 重量段；只动${[...d.adj].map(esc).join('、')}；取整 ${d.step} 元，单格涨降 ≤ 0.5，稳健</small></h2>
+   <table><tr><th>目标</th>${M.months.map(m=>`<th>按 ${ml(m)}结构</th>`).join('')}<th>3 个月最紧</th><th>结论</th></tr>${rooms.map(x=>`<tr><td>${x.k}（${f2(x.v)}）</td>${M.months.map(m=>`<td class="${x.byMonth[m]==null?'mut':x.byMonth[m]<=0?'pos':'neg'}">${x.byMonth[m]==null?'—':f3(x.byMonth[m])}</td>`).join('')}<td class="${x.worst<=0?'pos':'neg'}"><b>${f3(x.worst)}</b></td><td>${x.worst<=0?`通票最多降 ${Math.abs(x.worst).toFixed(2)} 元`:`通票至少涨 ${x.worst.toFixed(2)} 元`}</td></tr>`).join('')}</table>
+   <h3>推荐方式：平衡（目标单票净利 ${f2(T)}）</h3><table><tr><th>方式</th>${Object.keys(bal.zd).map(z=>`<th>${esc(z)}</th>`).join('')}<th>客户平均每票</th><th>调后月净利</th>${M.NET<0?'<th>亏损减少</th>':''}</tr>
+   ${[['平衡',bal],['一二区 + 三区两档',two]].map(([n,r])=>`<tr><td>${n}</td>${Object.keys(bal.zd).map(z=>`<td class="${(r.zd[z]||0)>0?'neg':'pos'}">${f2(r.zd[z]||0)}</td>`).join('')}<td><b>${f3(r.avgD)}</b></td><td class="${cls(r.net)}">${sg(r.net/M.days*30)}</td>${M.NET<0?`<td>${Math.round(r.lossCut*100)}%</td>`:''}</tr>`).join('')}</table>
+   <ul class="say">${R.advice(M,rooms,bal,two).map(x=>`<li>${esc(x)}</li>`).join('')}</ul><div class="hint">逐格建议价、其他方式和手工调整在「客户报价」页的「调价预测」。</div></section>`}
 
 /* Excel：摘要、省份 × 重量段、0.1kg、每日、报价格子 */
 function sheets(D){const {cur,S,S0}=prepare(D),r4=v=>Math.round((v||0)*1e4)/1e4,r2=v=>Math.round((v||0)*100)/100;
@@ -1768,3 +1779,153 @@ document.addEventListener('change',async e=>{if(st.page!=='creport')return;const
   else if(id==='crMap'){CR.map=v;if(v==='geo'){try{await crGeo()}catch(x){toast(x.message);CR.map='tile'}}render()}
   else if(id==='crType'){try{await api('creport/type',{l1:CR.data.name,type:v});crLoad()}catch(x){toast(x.message)}}
 });
+
+;
+// v34-reprice.js
+/* 调价预测算法（纯计算，不依赖页面）：按客户自己最近 3 个月的流向 × 重量段，算调价空间和四种调价方式的建议价。
+   规则（2026-12-06 用户确认）：微利 0.05、合理 0.10 元/票；取整默认 0.1，日均 ≥ 5,000 票或单票净利 < 0.05 时 0.05；单格涨降 ≤ 0.5；
+   默认只调一、二、三区；亏损客户默认调到保本，做不到时至少减亏 50%；历史参考最近 3 个月。 */
+(function(root){
+'use strict';
+const short=p=>String(p||'').replace(/(维吾尔|壮族|回族)?自治区$|特别行政区$|省$|市$/,'');
+const TARGETS=[['保本',0],['微利',0.05],['合理',0.10]];
+const METHODS=[['balance','平衡'],['uniform','通票整体调'],['two','一二区 + 三区两档'],['zone','分区调']];
+const CORE=/^[一二三]区$/;
+
+/* data：creport/reprice 的返回；table：价格表 {zones:[{name,provinces,ranges:[{lo,hi,base,perKg,text}]}]} */
+function model(data,table){
+  const months=data.months.filter(m=>(data.cells[m]||[]).length),base=months[months.length-1];
+  if(!base)return null;
+  const zoneOf={};table.zones.forEach((z,zi)=>z.provinces.forEach(p=>zoneOf[short(p)]=zi));
+  const fixed=z=>z.ranges.filter(r=>r.hi<99&&r.base!=null&&!r.perKg);
+  const segOf=(zi,w)=>{const r=fixed(table.zones[zi]).find(r=>w>(r.lo===0?-1:r.lo)+1e-9&&w<=r.hi+1e-9);return r?r.lo+'-'+r.hi:'tail'};
+  const cells={};
+  for(const m of months)for(const [prov,w,n,inc,online,op,pub] of data.cells[m]){const zi=zoneOf[short(prov)];if(zi===undefined)continue;
+    const s=segOf(zi,w),k=zi+'|'+s,c=cells[k]||(cells[k]={key:k,zi,z:table.zones[zi].name,s,n:{},inc:0,cost:0,nb:0});c.n[m]=(c.n[m]||0)+n;if(m===base){c.inc+=inc;c.cost+=online+op+pub;c.nb+=n}}
+  const list=Object.values(cells),zb={};
+  list.forEach(c=>{const z=zb[c.zi]||(zb[c.zi]={n:0,inc:0,cost:0});z.n+=c.nb;z.inc+=c.inc;z.cost+=c.cost});
+  list.forEach(c=>{const z=zb[c.zi];c.u=c.nb?(c.inc-c.cost)/c.nb:(z&&z.n?(z.inc-z.cost)/z.n:0);c.p=c.nb?c.inc/c.nb:(z&&z.n?z.inc/z.n:0);c.c=c.nb?c.cost/c.nb:(z&&z.n?z.cost/z.n:0);
+    const r=c.s==='tail'?null:table.zones[c.zi].ranges.find(r=>r.lo+'-'+r.hi===c.s);c.text=r?r.text:'';c.quote=r&&r.base!=null&&!r.perKg?r.base:null;c.lo=r?r.lo:null;c.hi=r?r.hi:null});
+  const N=list.reduce((a,c)=>a+c.nb,0);if(!N)return null;
+  const NET=list.reduce((a,c)=>a+c.inc-c.cost,0),tot={};months.forEach(m=>tot[m]=list.reduce((a,c)=>a+(c.n[m]||0),0));
+  const zones=table.zones.map((z,zi)=>{const xs=list.filter(c=>c.zi===zi),n=xs.reduce((a,c)=>a+c.nb,0),net=xs.reduce((a,c)=>a+c.inc-c.cost,0),share={};
+    months.forEach(m=>share[m]=tot[m]?xs.reduce((a,c)=>a+(c.n[m]||0),0)/tot[m]:null);return {zi,name:z.name,provs:z.provinces.map(short),n,net,u:n?net/n:0,share}}).filter(z=>z.n>0);
+  const days=(data.days||{})[base]||30;
+  return {list,zones,N,NET,u:NET/N,days,daily:N/days,tot,months,base}}
+
+function defaults(M){
+  let adj=M.zones.filter(z=>CORE.test(z.name)).map(z=>z.name);
+  if(!adj.length)adj=M.zones.filter(z=>z.n/M.N>=0.1).map(z=>z.name);       // 反推出来的价格表没有一二三区名称：取占比 ≥ 10% 的区
+  const odd=M.zones.filter(z=>!adj.includes(z.name)&&((z.share[M.base]||0)>=0.05||(z.u<0&&(z.share[M.base]||0)>=0.01))).map(z=>z.name);
+  const step=M.daily>=5000||M.u<0.05?0.05:0.1;
+  return {adj:new Set(adj),odd,step,target:M.u<0?0:0.05,cap:0.5}}
+
+/* 调价空间：只动参与调价的区、所有格子同样涨降（通票）时到目标 T 的单票调整量（负 = 还能降）；按每个月的结构各算一次 */
+function room(M,adj,T){const r={};M.months.forEach(m=>{if(!M.tot[m])return;let net=0,a=0;M.list.forEach(c=>{const w=(c.n[m]||0)/M.tot[m];net+=w*c.u;if(adj.has(c.z))a+=w});r[m]=a?(T-net)/a:null});
+  const vals=Object.values(r).filter(v=>v!=null);return {byMonth:r,worst:vals.length?Math.max(...vals):null,current:r[M.base]}}
+
+function solve(M,T,method,adj,step,cap,robust){
+  const A=M.zones.filter(z=>adj.has(z.name)),NA=A.reduce((a,z)=>a+z.n,0);if(!NA)return null;
+  const uA=A.reduce((a,z)=>a+z.net,0)/NA,need=T*M.N-M.NET,third=A.filter(z=>z.name==='三区');
+  const groups=method==='two'?(third.length?[A.filter(z=>z.name!=='三区'),third].filter(g=>g.length):[A]):method==='zone'?A.map(z=>[z]):[A];
+  const dz={};
+  if(method==='uniform')A.forEach(z=>dz[z.name]=need/NA);
+  else if(method==='balance'){const b=need/NA;A.forEach(z=>dz[z.name]=b+0.5*(uA-z.u))}
+  else groups.forEach(g=>{const n=g.reduce((a,z)=>a+z.n,0),u=g.reduce((a,z)=>a+z.net,0)/n;g.forEach(z=>dz[z.name]=T-u)});
+  const rnd=v=>Math.round(v/step)*step,ex={};A.forEach(z=>ex[z.name]=0);
+  const price=c=>{const cur=c.quote??c.p,raw=dz[c.z]+ex[c.z],d=Math.max(-cap,Math.min(cap,raw));return {np:rnd(cur+d),cur}};
+  const dpOf=c=>adj.has(c.z)?(()=>{const r=price(c);return r.np-r.cur})():0;
+  const zNet=n=>M.list.filter(c=>c.z===n).reduce((a,c)=>a+c.nb*(c.u+dpOf(c)),0),zu=n=>{const z=M.zones.find(x=>x.name===n);return z.n?zNet(n)/z.n:0};
+  const worstNet=()=>{let w=Infinity;M.months.forEach(m=>{if(!M.tot[m])return;w=Math.min(w,M.list.reduce((a,c)=>a+(c.n[m]||0)/M.tot[m]*M.N*(c.u+dpOf(c)),0))});return w};
+  const lockedNet=M.list.filter(c=>!adj.has(c.z)).reduce((a,c)=>a+c.inc-c.cost,0),room1=(n,s)=>Math.abs(dz[n]+ex[n]+s)<=cap+1e-9;
+  // 取整、截断后逐区微调：不够目标先涨最亏的区，超出一档以上再降最赚的区；稳健时最差月份结构也要达标
+  // 通票、两档：同一组的区始终同涨同降（保持一个价）；平衡、分区：逐区调
+  const joint=method==='uniform'||method==='two',units=g=>joint?[g.map(z=>z.name)]:g.map(z=>[z.name]);
+  const fits=(u,s)=>u.every(n=>room1(n,s)),bump=(u,s)=>u.forEach(n=>ex[n]+=s),uu=u=>u.reduce((a,n)=>a+zNet(n),0)/u.reduce((a,n)=>a+M.zones.find(z=>z.name===n).n,0);
+  for(const g of groups){const names=g.map(z=>z.name),gn=g.reduce((a,z)=>a+z.n,0),goal=groups.length===1?T*M.N-lockedNet:T*gn,gnet=()=>names.reduce((a,n)=>a+zNet(n),0),us=units(g);
+    for(let i=0;i<300&&gnet()<goal-1e-6;i++){const c=us.filter(u=>fits(u,step)).sort((x,y)=>uu(x)-uu(y))[0];if(!c)break;bump(c,step)}
+    for(let i=0;i<300;i++){const c=us.filter(u=>fits(u,-step)).sort((x,y)=>uu(y)-uu(x)).find(u=>{bump(u,-step);const ok=gnet()>=goal-1e-6&&(!robust||worstNet()>=T*M.N-1e-6);bump(u,step);return ok});if(!c)break;bump(c,-step)}}
+  if(robust){const us=groups.flatMap(units);for(let i=0;i<300&&worstNet()<T*M.N-1e-6;i++){const c=us.filter(u=>fits(u,step)).sort((x,y)=>uu(x)-uu(y))[0];if(!c)break;bump(c,step)}}
+  const cells=M.list.map(c=>{if(!adj.has(c.z))return {...c,cur:c.quote??c.p,np:c.quote??c.p,dp:0,locked:true};const r=price(c),raw=dz[c.z]+ex[c.z];return {...c,cur:r.cur,np:r.np,dp:r.np-r.cur,capped:Math.abs(raw)>cap+1e-9}});
+  const net=cells.reduce((a,c)=>a+c.nb*(c.u+c.dp),0),avgD=cells.reduce((a,c)=>a+c.nb*c.dp,0)/M.N;
+  const byMonth={};M.months.forEach(m=>{if(M.tot[m])byMonth[m]=cells.reduce((a,c)=>a+(c.n[m]||0)/M.tot[m]*M.N*(c.u+c.dp),0)});
+  const zd={};A.forEach(z=>{const xs=cells.filter(c=>c.z===z.name&&c.nb);zd[z.name]=xs.length?xs.reduce((a,c)=>a+c.nb*c.dp,0)/xs.reduce((a,c)=>a+c.nb,0):0});
+  const lossCut=M.NET<0?(net-M.NET)/(-M.NET):null;
+  return {method,T,cells,net,avgD,byMonth,worst:Math.min(...Object.values(byMonth)),zd,capped:cells.some(c=>c.capped&&c.nb),lossCut,
+    reached:net>=T*M.N-1e-6&&(!robust||Math.min(...Object.values(byMonth))>=T*M.N-1e-6),enough:M.NET<0?lossCut>=0.5:true}}
+
+/* 一句话建议 */
+function advice(M,rooms,res,two){
+  const f2=v=>(Math.abs(v)<0.005?'+0.00':(v>=0?'+':'−')+Math.abs(v).toFixed(2)),sg=v=>(v>=0?'+':'−')+Math.round(Math.abs(v)).toLocaleString('zh-CN'),z3=M.zones.find(z=>z.name==='三区'),out=[];
+  const sp=(x,name)=>x.worst==null?'':x.worst<=0?`通票最多降 ${Math.abs(x.worst).toFixed(2)} 元仍${name}`:`要${name}，通票至少涨 ${x.worst.toFixed(2)} 元`;
+  if(M.NET>=0){out.push(`客户要降价（按最近 3 个月里最紧的结构）：${sp(rooms[0],'保本')}；${sp(rooms[1],'有微利')}；${sp(rooms[2],'有合理利润')}。${rooms[0].worst>-0.05?'基本没有降价空间。':''}`);
+    if(z3&&z3.u<0)out.push(`三区每票亏 ${Math.abs(z3.u).toFixed(3)} 元（占 ${(z3.share[M.base]*100).toFixed(1)}%），靠一、二区补；若客户坚持降价，用「平衡」：一、二区多降，三区少降或不降，客户平均 ${f2(res.avgD)}，调后月净利 ${sg(res.net/M.days*30)}。`)}
+  else{out.push(`客户每票亏 ${Math.abs(M.u).toFixed(3)} 元。推荐「平衡」：${Object.entries(res.zd).map(([z,v])=>`${z} ${f2(v)}`).join('、')}，客户平均每票 ${f2(res.avgD)}，调后月净利 ${sg(res.net/M.days*30)}，亏损减少 ${Math.round(res.lossCut*100)}%。`);
+    if(!res.enough)out.push('在单格涨降上限内做不到把亏损减少 50%，需要放宽上限或把其他区也纳入调价。')}
+  if(two&&z3)out.push(`三区单独定价（两档）：${Object.entries(two.zd).map(([z,v])=>`${z} ${f2(v)}`).join('、')}，网点不再靠一、二区补三区；风险是三区件可能流失（流失后剩下的都是赚钱件）。`);
+  return out}
+
+root.RP={model,defaults,room,solve,advice,TARGETS,METHODS,short};
+})(typeof window!=='undefined'?window:globalThis);
+
+;
+// v34-repricepage.js
+/* 客户报价页「调价预测」面板：读最近 3 个月数据（creport/reprice），用 RP 算调价空间和建议价，一键填入「新报价」。 */
+const RPS={key:null,data:null,loading:false,error:null,T:null,custom:'',method:'balance',adj:null,step:'auto',cap:0.5,robust:true,open:true};
+const rpF2=v=>Math.abs(v)<0.005?'+0.00':(v>=0?'+':'−')+Math.abs(v).toFixed(2),rpF3=v=>(v>=0?'+':'−')+Math.abs(v).toFixed(3),rpSg=v=>(v>=0?'+':'−')+Math.round(Math.abs(v)).toLocaleString('zh-CN'),rpCls=v=>v>=-1e-9?'down':'up';
+function rpMonth(){return (CQ.to||CQ.status?.to||'').slice(0,7)}
+async function rpLoad(force){const key=CQ.sel+'|'+rpMonth();if(!force&&(RPS.key===key||RPS.loading))return;RPS.key=key;RPS.loading=true;RPS.error=null;RPS.data=null;RPS.adj=null;RPS.T=null;
+  try{RPS.data=await api('creport/reprice',{l1:CQ.sel,month:rpMonth()})}catch(e){RPS.error=e.message}finally{RPS.loading=false;if(st.page==='cquote')render()}}
+function rpState(M){const d=RP.defaults(M);if(!RPS.adj)RPS.adj=d.adj;if(RPS.T==null)RPS.T=d.target;const step=RPS.step==='auto'?d.step:+RPS.step;
+  const T=RPS.T==='custom'?(+RPS.custom||0):RPS.T;return {d,step,T,cap:+RPS.cap||0.5}}
+function rpPanel(t){if(!RPS.open)return `<section class="panel"><div class="panel-head"><h2>调价预测</h2>${btn('展开','data-rpopen')}</div></section>`;
+  const key=CQ.sel+'|'+rpMonth();if(RPS.key!==key)setTimeout(()=>rpLoad());
+  const head=`<div class="panel-head"><h2>调价预测</h2><span class="hint">按这个客户最近 3 个月的流向 × 重量段，算能降多少、要涨多少，给出四种调价方式的建议价</span>${btn('收起','data-rpclose')}</div>`;
+  if(RPS.error)return `<section class="panel">${head}<p role="alert">${esc(RPS.error)}</p></section>`;
+  if(!RPS.data)return `<section class="panel">${head}<p class="hint" role="status">正在读取最近 3 个月数据…</p></section>`;
+  const D=RPS.data,M=RP.model(D,t);
+  const alias=`${D.aliases.length?`<p class="hint">已合并曾用名：${D.aliases.map(a=>`${esc(a)} <button class="linkbtn" data-rpunalias="${esc(a)}">移除</button>`).join('、')}</p>`:''}${D.aliasSuggest.length?`<p class="hint">可能是这个客户改名前的名称（用过同样的面单账号）：${D.aliasSuggest.map(s=>`「${esc(s.name)}」${int(s.n)} 票，最后 ${esc(s.last)} <button class="linkbtn" data-rpalias="${esc(s.name)}">合并为曾用名</button>`).join('；')}</p>`:''}`;
+  if(!M)return `<section class="panel">${head}${alias}<p class="hint">最近 3 个月没有可以对上价格表的票。</p></section>`;
+  const {d,step,T,cap}=rpState(M),adj=RPS.adj,loss=M.NET<0;
+  const rooms=RP.TARGETS.map(([k,v])=>({k,v,...RP.room(M,adj,v)})),all=RP.METHODS.map(([k,v])=>({k,v,r:RP.solve(M,T,k,adj,step,cap,RPS.robust)}));
+  const res=all.find(x=>x.k===RPS.method).r,two=all.find(x=>x.k==='two').r,bal=all.find(x=>x.k==='balance').r;
+  if(!res)return `<section class="panel">${head}${rpCtl(M,d,step)}<p class="hint">请至少选一个区参与调价。</p></section>`;
+  const mlabel=m=>m.slice(2).replace('-','年')+'月',months=M.months;
+  const roomT=`<div class="tw"><table class="list"><thead><tr><th>目标</th>${months.map(m=>`<th>按 ${mlabel(m)}结构</th>`).join('')}<th>最近 3 个月最紧</th><th>结论</th></tr></thead><tbody>${rooms.map(x=>`<tr><td>${x.k}（${rpF2(x.v)}）</td>${months.map(m=>`<td class="num ${x.byMonth[m]==null?'':x.byMonth[m]<=0?'down':'up'}">${x.byMonth[m]==null?'—':rpF3(x.byMonth[m])}</td>`).join('')}
+    <td class="num ${x.worst<=0?'down':'up'}"><b>${rpF3(x.worst)}</b></td><td>${x.worst<=0?`通票最多降 <b>${Math.abs(x.worst).toFixed(2)}</b> 元`:`通票至少涨 <b>${x.worst.toFixed(2)}</b> 元`}</td></tr>`).join('')}</tbody></table></div>`;
+  const zs=M.zones.filter(z=>adj.has(z.name));
+  const cmp=`<div class="tw"><table class="list"><thead><tr><th>方式</th>${zs.map(z=>`<th>${esc(z.name)}</th>`).join('')}<th>客户平均每票</th><th>调后单票净利</th><th>调后月净利</th><th>3 个月结构最差</th>${loss?'<th>亏损减少</th>':''}<th></th></tr></thead><tbody>
+    ${all.map(x=>{const r=x.r;return `<tr class="${x.k===RPS.method?'rp-pick':''}"><td><button class="linkbtn" data-rpmethod="${x.k}">${x.v}</button>${x.k==='balance'?' <span class="badge">推荐</span>':''}</td>${zs.map(z=>`<td class="num ${r.zd[z.name]>0?'up':'down'}">${rpF2(r.zd[z.name])}</td>`).join('')}
+     <td class="num"><b>${rpF3(r.avgD)}</b></td><td class="num ${rpCls(r.net)}">${rpF3(r.net/M.N)}</td><td class="num ${rpCls(r.net)}">${rpSg(r.net/M.days*30)}</td><td class="num ${rpCls(r.worst)}">${rpSg(r.worst/M.days*30)}</td>${loss?`<td class="num ${r.lossCut>=0.5?'down':'up'}">${Math.round(r.lossCut*100)}%</td>`:''}<td>${r.capped?'<span class="badge warn">有格子到上限</span>':''}${r.reached?'':' <span class="badge warn">未达目标</span>'}</td></tr>`}).join('')}</tbody></table></div>`;
+  const segs=[...new Set(res.cells.filter(c=>c.nb).map(c=>c.s))].sort((a,b)=>a==='tail'?1:b==='tail'?-1:parseFloat(a)-parseFloat(b));
+  const ptab=`<div class="tw pf-scroll"><table class="list rp-pt"><thead><tr><th>分区</th>${segs.map(s=>`<th>${s==='tail'?'续重/其他':s.replace('-','–')+'kg'}</th>`).join('')}</tr></thead><tbody>
+    ${M.zones.map(z=>`<tr><td title="${esc(z.provs.join('、'))}"><b>${esc(z.name)}</b>${adj.has(z.name)?'':' <span class="hint">不动</span>'}</td>${segs.map(s=>{const c=res.cells.find(c=>c.z===z.name&&c.s===s);if(!c||!c.nb)return '<td></td>';const nu=c.u+c.dp;
+      return `<td class="num ${c.locked?'rp-lock':''}" title="${int(c.nb)} 票 · 成本 ${c.c.toFixed(3)} · 调后单票 ${rpF3(nu)}">${c.locked||s==='tail'?`<span class="hint">${c.cur.toFixed(2)}</span>`:`${c.cur.toFixed(2)} → <b>${c.np.toFixed(2)}</b> <span class="${c.dp>0?'up':c.dp<0?'down':'hint'}">${c.dp?rpF2(c.dp):'不变'}</span>${c.capped?' <span class="badge warn">上限</span>':''}`}<br><span class="hint">${int(c.nb)} 票 · </span><span class="${rpCls(nu)}">${rpF3(nu)}</span></td>`}).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const say=RP.advice(M,rooms,bal,two);
+  return `<section class="panel">${head}${alias}${rpCtl(M,d,step)}
+   <h3 class="pfp-h3">调价空间 <span class="hint">只动参与调价的区、所有格子同样涨降（通票）；负数 = 还能降，正数 = 至少要涨</span></h3>${roomT}
+   <h3 class="pfp-h3">四种方式对比 <span class="hint">目标单票净利 ${rpF2(T)}；区里是各重量段按票数加权的平均调整，红 = 涨、绿 = 降；点方式名称切换下面的价格表</span></h3>${cmp}
+   <h3 class="pfp-h3">建议价格表 · ${esc(RP.METHODS.find(x=>x[0]===RPS.method)[1])} <span class="hint">现价 → 建议价；悬停看票数、成本和调后单票净利</span></h3>${ptab}
+   <ul class="pfp-say">${say.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+   <div class="cr-bar">${btn('采用建议价（填入下面的新报价）','data-rpapply')}<span class="hint">只填入参与调价、价格是固定金额的格子；续重段和不动的区保持原价。之后可以在「报价测算」里继续手改、存草稿、导出报价单。</span></div></section>`}
+function rpCtl(M,d,step){const zone=z=>`<button class="chip ${RPS.adj.has(z.name)?'on':''} ${d.odd.includes(z.name)?'rp-odd':''}" data-rpzone="${esc(z.name)}" title="${esc(z.provs.join('、'))}">${esc(z.name)} ${(100*(z.share[M.base]||0)).toFixed(1)}% · ${rpF3(z.u)}${d.odd.includes(z.name)?' ⚠':''}</button>`;
+  return `<div class="scope cq-ctl"><div class="field"><span class="lab">目标（单票净利）</span><div class="seg">${RP.TARGETS.map(([k,v])=>`<button data-rpt="${v}" aria-pressed="${RPS.T===v}">${k}</button>`).join('')}<button data-rpt="custom" aria-pressed="${RPS.T==='custom'}">自定义</button></div>${RPS.T==='custom'?` <input class="pf-in pf-num" id="rpCustom" type="number" step="0.01" value="${esc(RPS.custom)}" style="width:80px"> 元/票`:''}</div>
+   <div class="field"><span class="lab">取整</span><select id="rpStep" class="btn">${[['auto',`自动（${d.step} 元${M.daily>=5000?'，日均 ≥ 5,000 票':M.u<0.05?'，利润极低':''}）`],['0.1','0.1 元'],['0.05','0.05 元']].map(([v,l])=>opt(v,RPS.step===v,l)).join('')}</select></div>
+   <div class="field"><span class="lab">单格涨降上限</span><input class="pf-in pf-num" id="rpCap" type="number" step="0.1" min="0.1" value="${RPS.cap}" style="width:70px"></div>
+   <div class="field"><span class="lab">稳健</span><label class="hint"><input type="checkbox" id="rpRobust" ${RPS.robust?'checked':''}> 最近 3 个月里结构最差的月份也要达标</label></div></div>
+   <div class="field"><span class="lab">参与调价的区（默认一、二、三区；⚠ = 占比或盈亏不正常，建议关注）</span><div class="chips">${M.zones.map(zone).join('')}</div></div>
+   <p class="hint">当前：${M.base} 单票净利 <b class="${rpCls(M.u)}">${rpF3(M.u)}</b>，日均 ${int(M.daily)} 票；三区占比 ${M.months.map(m=>{const z=M.zones.find(z=>z.name==='三区');return z&&z.share[m]!=null?(z.share[m]*100).toFixed(1)+'%':'—'}).join(' / ')}（${M.months.map(m=>m.slice(5)+' 月').join(' / ')}）。</p>`}
+function rpApply(t){const D=RPS.data,M=RP.model(D,t);if(!M)return;const {step,T,cap}=rpState(M),r=RP.solve(M,T,RPS.method,RPS.adj,step,cap,RPS.robust);if(!r)return;let k=0;
+  for(const c of r.cells)if(!c.locked&&c.s!=='tail'&&c.nb&&c.lo!=null){CQ.edits[`${c.zi}|${c.lo}-${c.hi}`]=c.np.toFixed(2);k++}
+  toast(`已填入 ${k} 个格子的建议价`);render();setTimeout(()=>document.querySelector('.cq-edit')?.scrollIntoView({block:'center'}),50)}
+document.addEventListener('click',async e=>{if(st.page!=='cquote')return;const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.rpopen!==undefined){RPS.open=true;render();return}if(d.rpclose!==undefined){RPS.open=false;render();return}
+  if(d.rpt!==undefined){RPS.T=d.rpt==='custom'?'custom':+d.rpt;render();return}
+  if(d.rpmethod){RPS.method=d.rpmethod;render();return}
+  if(d.rpzone){const z=d.rpzone;RPS.adj.has(z)?RPS.adj.delete(z):RPS.adj.add(z);render();return}
+  if(d.rpapply!==undefined){const t=cqTable();if(t)rpApply(t);return}
+  if(d.rpalias||d.rpunalias){const cur=RPS.data?.aliases||[],next=d.rpalias?[...cur,d.rpalias]:cur.filter(a=>a!==d.rpunalias);
+    try{await api('creport/type',{l1:CQ.sel,aliases:next});toast(d.rpalias?`已把「${d.rpalias}」合并为曾用名`:'已移除曾用名');rpLoad(true)}catch(x){toast(x.message)}return}
+});
+document.addEventListener('change',e=>{if(st.page!=='cquote')return;const id=e.target.id;
+  if(id==='rpStep'){RPS.step=e.target.value;render()}else if(id==='rpCap'){RPS.cap=+e.target.value||0.5;render()}else if(id==='rpRobust'){RPS.robust=e.target.checked;render()}else if(id==='rpCustom'){RPS.custom=e.target.value;render()}});

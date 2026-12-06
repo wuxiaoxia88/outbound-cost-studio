@@ -33,7 +33,9 @@ def type_conf(wh):
     except (OSError, ValueError): d = {}
     ov = d.get('overrides') if isinstance(d.get('overrides'), dict) else {}
     areas = d.get('areas') if isinstance(d.get('areas'), list) else AREAS
-    return {'overrides': {str(k): v for k, v in ov.items() if v in TYPES}, 'areas': [str(a) for a in areas]}
+    al = d.get('aliases') if isinstance(d.get('aliases'), dict) else {}
+    return {'overrides': {str(k): v for k, v in ov.items() if v in TYPES}, 'areas': [str(a) for a in areas],
+            'aliases': {str(k): [str(x) for x in v if str(x).strip()] for k, v in al.items() if isinstance(v, list)}}
 
 
 def save_type(wh, req):
@@ -45,9 +47,65 @@ def save_type(wh, req):
         if t: conf['overrides'][name] = t
         else: conf['overrides'].pop(name, None)
     if isinstance(req.get('areas'), list): conf['areas'] = [str(a).strip() for a in req['areas'] if str(a).strip()][:50]
+    if name and isinstance(req.get('aliases'), list):              # 曾用名：客户改名前的结算对象名称
+        al = [str(a).strip() for a in req['aliases'] if str(a).strip() and str(a).strip() != name][:20]
+        if al: conf['aliases'][name] = al
+        else: conf['aliases'].pop(name, None)
+    _write_conf(wh, conf)
+    return {**conf, 'types': TYPES}
+
+
+def _write_conf(wh, conf):
     p = _conf_path(wh); p.parent.mkdir(parents=True, exist_ok=True); tmp = p.with_name(p.name+'.tmp')
     tmp.write_text(json.dumps(conf, ensure_ascii=False)); os.replace(tmp, p)
-    return {**conf, 'types': TYPES}
+
+
+def names_of(conf, name): return [name] + [a for a in conf['aliases'].get(name, []) if a != name]
+
+
+def _in(names): return 'l1 IN (' + ','.join(profit.sql_str(n) for n in names) + ')'
+
+
+def alias_suggest(c, cube, name, a, b, known):
+    """按面单账号找曾用名：a~b 期间用过这个客户面单账号、但最近一个月已经没有票的其他结算对象。"""
+    rows = c.execute(f"""WITH mine AS (SELECT DISTINCT l3 FROM {cube} WHERE l1=? AND day BETWEEN ? AND ? AND l3<>''),
+        lastd AS (SELECT max(day) AS d FROM {cube})
+        SELECT l1, sum(n)::BIGINT n, count(DISTINCT l3) AS k, max(day) AS lastday FROM {cube}
+        WHERE day BETWEEN ? AND ? AND l1<>? AND l1 NOT IN ('', '-') AND l3 IN (SELECT l3 FROM mine) GROUP BY 1
+        HAVING max(day) < (SELECT d FROM lastd) - INTERVAL 20 DAY ORDER BY 2 DESC LIMIT 5""", [name, a, b, a, b, name]).fetchall()
+    return [{'name': r[0], 'n': r[1], 'accounts': r[2], 'last': str(r[3])} for r in rows if r[0] not in known]
+
+
+def _months_back(month, k):
+    y, m = int(month[:4]), int(month[5:7]); out = []
+    for _ in range(k):
+        out.append(f'{y}-{m:02d}'); m -= 1
+        if m == 0: y, m = y-1, 12
+    return out[::-1]
+
+
+def reprice_data(wh, req):
+    """调价预测：最近 3 个月（截至 month）每月 省 × 0.1kg 的票数、实收、线上成本、线下成本、公共成本；含曾用名。"""
+    name = str(req.get('l1') or '').strip()
+    if not name: raise ValueError('请选择客户')
+    month = str(req.get('month') or '')
+    if not re.fullmatch(r'\d{4}-\d{2}', month): raise ValueError('月份格式应为 YYYY-MM')
+    months = _months_back(month, 3); a = dt.date.fromisoformat(months[0]+'-01'); y, m = int(month[:4]), int(month[5:])
+    b = _month_end(y, m); conf = type_conf(wh); names = names_of(conf, name)
+    with wh.activity():
+        c = wh.cursor()
+        try:
+            cube = profit._cube(wh); join, jargs, _, _ = profit._joins(c, cube, wh, a, b)
+            rows = c.execute(f"""SELECT strftime(day, '%Y-%m') m, prov, CAST(wcell AS DOUBLE) w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc, sum(base+bb+zc+pol)::DOUBLE online,
+                   sum(n*coalesce(o.rate,0))::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub FROM {cube} LEFT JOIN {join}
+                   WHERE day BETWEEN ? AND ? AND {_in(names)} AND {SCOPE} GROUP BY ALL""", jargs+[a, b]).fetchall()
+            days = dict(c.execute(f"SELECT strftime(day, '%Y-%m'), count(DISTINCT day) FROM {cube} WHERE day BETWEEN ? AND ? GROUP BY 1", [a, b]).fetchall())
+            sug = alias_suggest(c, cube, name, a - dt.timedelta(days=92), b, set(names))
+        finally: c.close()
+    cells = {mm: [] for mm in months}
+    for r in rows: cells[r[0]].append(list(r[1:]))
+    return {'name': name, 'months': months, 'days': {mm: days.get(mm, 0) for mm in months}, 'cells': cells,
+            'aliases': names[1:], 'aliasSuggest': sug}
 
 
 def classify(name, t, conf):
@@ -93,6 +151,7 @@ def report(wh, req):
     name = str(req.get('l1') or '').strip()
     if not name: raise ValueError('请选择客户')
     p = period(req); a, b, pa, pb = p['from'], p['to'], p['prevFrom'], p['prevTo']
+    conf = type_conf(wh); names = names_of(conf, name); IN = _in(names)
     with wh.activity():
         c = wh.cursor()
         try:
@@ -100,21 +159,21 @@ def report(wh, req):
             join, jargs, pubr, opr = profit._joins(c, cube, wh, pa, b)
             cells = c.execute(f"""SELECT day>=? AS cur, prov, CAST(wcell AS DOUBLE) w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc, sum(base)::DOUBLE base,
                    sum(bb)::DOUBLE bb, sum(zc)::DOUBLE zc, sum(pol)::DOUBLE pol, sum(n*coalesce(o.rate,0))::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub, sum(wt)::DOUBLE wt
-                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND l1=? AND {SCOPE} GROUP BY ALL""", [a]+jargs+[pa, b, name]).fetchall()
+                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND {IN} AND {SCOPE} GROUP BY ALL""", [a]+jargs+[pa, b]).fetchall()
             daily = c.execute(f"""SELECT day, sum(n)::DOUBLE, sum(inc)::DOUBLE, sum(base+bb+zc+pol)::DOUBLE+sum(n*coalesce(o.rate,0))::DOUBLE+sum(n*coalesce(r.rate,0))::DOUBLE
-                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND l1=? AND {SCOPE} GROUP BY 1 ORDER BY 1""", jargs+[a, b, name]).fetchall()
+                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND {IN} AND {SCOPE} GROUP BY 1 ORDER BY 1""", jargs+[a, b]).fetchall()
             present = c.execute(f"SELECT count(DISTINCT day) FILTER (WHERE day>=?), count(DISTINCT day) FILTER (WHERE day<?), min(day) FILTER (WHERE day>=?), max(day) FILTER (WHERE day>=?) FROM {cube} WHERE day BETWEEN ? AND ?",
                                 [a, a, a, a, pa, b]).fetchone()
-            t = c.execute(f"SELECT t FROM {cube} WHERE day BETWEEN ? AND ? AND l1=? GROUP BY 1 ORDER BY sum(n) DESC LIMIT 1", [pa, b, name]).fetchone()
+            t = c.execute(f"SELECT t FROM {cube} WHERE day BETWEEN ? AND ? AND {IN} GROUP BY 1 ORDER BY sum(n) DESC LIMIT 1", [pa, b]).fetchone()
         finally: c.close()
     if not any(r[0] for r in cells): raise ValueError(f'{p["label"]}没有「{name}」的票')
-    conf = type_conf(wh); code, manual = classify(name, t[0] if t else '', conf)
+    code, manual = classify(name, t[0] if t else '', conf)
     out = {'name': name, 'accountType': t[0] if t else '', 'type': code, 'typeLabel': TYPES[code], 'typeManual': manual, 'types': TYPES,
            'period': {k: str(v) for k, v in p.items()}, 'days': present[0] or 0, 'prevDays': present[1] or 0,
            'dataFrom': str(present[2]) if present[2] else None, 'dataTo': str(present[3]) if present[3] else None,
            'cols': ['cur', 'prov', 'w', 'n', 'inc', 'base', 'bb', 'zc', 'pol', 'op', 'pub', 'wt'], 'cells': [list(r) for r in cells],
            'daily': [[str(r[0]), r[1], r[2], r[3]] for r in daily], 'pubRates': pubr, 'opRates': opr,
-           'items': [x for x in profit.params(wh)['items'] if x.get('enabled')]}
+           'items': [x for x in profit.params(wh)['items'] if x.get('enabled')], 'aliases': names[1:]}
     from v2 import profile, policy, quotes
     try:
         pr = profile.profile(wh, {'from': str(a), 'to': str(b), 'biz': 'nodirect', 'zc': 'ticket', 'l1': name})
@@ -134,6 +193,8 @@ def report(wh, req):
         idle = (m.get('idle') or [{}])[0]
         out['idle'] = {'perTicket': idle.get('perTicket') or 0, 'shortfall': idle.get('shortfall'), 'month': m.get('month')}
     except Exception: out['idle'] = {'perTicket': 0}
+    try: out['reprice'] = reprice_data(wh, {'l1': name, 'month': str(b)[:7]})
+    except Exception as ex: out['reprice'] = {'error': str(ex)}
     try: out['status'] = {k: v for k, v in profit.status(wh).items() if k in ('from', 'to', 'stale')}
     except Exception: out['status'] = {}
     return out

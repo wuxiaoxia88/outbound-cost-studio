@@ -28,3 +28,8 @@ test('真实地图轮廓：按需加载的省级地图',()=>{
   vm.runInContext('globalThis.CReportGeo=CReportGeo',g);ctx.CReportGeo=g.CReportGeo;
   assert.match(ctx.CReport.html(D,{map:'geo'}),/aria-label="中国地图"/);
 });
+test('客户报告：七、调价空间',()=>{
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/v34-reprice.js'),'utf8'),ctx);
+  const R={...D,reprice:{months:['2026-09','2026-10','2026-11'],days:{'2026-11':30},cells:{'2026-09':[],'2026-10':[['浙江省',0.8,8000,20000,15000,1600,600]],'2026-11':[['浙江省',0.8,9000,22500,17000,1800,700],['四川省',0.8,3000,6900,6800,600,240]]},aliases:[],aliasSuggest:[]}};
+  const h=ctx.CReport.html(R,{});assert.match(h,/七、调价空间/);assert.match(h,/推荐方式：平衡/);assert.ok(!h.includes('NaN'));
+});

@@ -75,4 +75,26 @@ class Warm(unittest.TestCase):
             self.assertEqual((t['kind'], t['month'], t['map']), ('month', '2026-12', 'geo'))
             self.assertIn(t['l1'], ('甲', '乙', '丙'))
 
+
+
+
+class Reprice(unittest.TestCase):
+    def test_reprice_data_and_aliases(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); wh = FakeWarehouse(root); write_cube(root)
+            r = creport.reprice_data(wh, {'l1': '甲', 'month': '2026-12'})
+            self.assertEqual(r['months'], ['2026-10', '2026-11', '2026-12'])
+            self.assertEqual(sum(x[2] for x in r['cells']['2026-11']), 400*30); self.assertEqual(r['cells']['2026-10'], [])
+            self.assertEqual(r['aliases'], [])
+            creport.save_type(wh, {'l1': '甲', 'aliases': ['乙', '甲', '']})                 # 曾用名去掉自己和空值
+            self.assertEqual(creport.type_conf(wh)['aliases'], {'甲': ['乙']})
+            r = creport.reprice_data(wh, {'l1': '甲', 'month': '2026-11'})
+            self.assertEqual(r['aliases'], ['乙']); self.assertEqual(sum(x[2] for x in r['cells']['2026-11']), 400*30+400*24+100*6)
+            rep = creport.report(wh, {'l1': '甲', 'kind': 'month', 'month': '2026-11'})
+            I = {k: i for i, k in enumerate(rep['cols'])}
+            self.assertEqual(sum(x[I['n']] for x in rep['cells'] if x[I['cur']]), 400*30+400*24+100*6)   # 报告也按曾用名合并
+            self.assertIn('cells', rep['reprice'])
+            creport.save_type(wh, {'l1': '甲', 'aliases': []}); self.assertEqual(creport.type_conf(wh)['aliases'], {})
+            with self.assertRaises(ValueError): creport.reprice_data(wh, {'l1': '甲', 'month': '2026/11'})
+
 if __name__ == '__main__': unittest.main()
