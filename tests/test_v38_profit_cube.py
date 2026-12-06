@@ -55,6 +55,28 @@ class Cube(unittest.TestCase):
         self.assertAlmostEqual(a['zf'], 0.3); self.assertAlmostEqual(a['pol'], -1.2)
         self.assertAlmostEqual(a['owf'], 0.1); self.assertIsNone(c['otr'])
 
+    def test_dewu_settlement(self):
+        D2 = DAY+dt.timedelta(days=1)
+        ps.process_day(FakePlatform({D2: [bill('test-d', D2, income='3.2', cost='2.5', zc='0.2', accountUserName='业务部test', mainCustomerName='', wayBillName='得物',
+                       businessType='非关系网点的件', provinceName='新疆维吾尔自治区', settleWeight='1.2', buyBillFeeCost='0.1', policyFee='0', billFineFeePolicy='0',
+                       transitFeePolicy='0', transitFeeCost='3', deliveryFeeCost='7')]}), self.home, D2, self.j)
+        self.wh.con.execute("INSERT INTO ship(id,waybill,day,transit,dispatch,waybill_fee,weight,state) VALUES (990,'test-d',?,3,7,0.1,1.3,1)", [D2])
+        profit.refresh(self.wh, today=D2)
+        got = profit.customers(self.wh, {'from': '2026-10-16', 'to': '2026-10-16'})
+        d = {r[3]: dict(zip(got['cols'], r)) for r in got['rows']}['得物']
+        self.assertAlmostEqual(d['inc'], 19.47)                       # 新疆 1~2kg 结算标准（出港账单重量 1.3）
+        for k in ('base', 'otr', 'odp', 'bb', 'zc', 'zf', 'pol'): self.assertAlmostEqual(d[k] or 0, 0)   # 出港先挂的中转派费结算时清零
+        self.assertEqual(d['m'], 1)
+        from v2 import dewu
+        r = dewu.rates(); self.assertEqual(dewu.amount(r, '广东', 0.8), 1.87); self.assertEqual(dewu.amount(r, '江苏', 1.5), 2.27)
+        self.assertAlmostEqual(dewu.amount(r, '广东', 5.2), 7.67+2*1.8)
+        (self.home/'dewu_rates.json').write_text('{"新疆": [9, 18, 27, 50, 10], "坏": [1]}')
+        self.assertEqual(profit.stale_days(self.wh, self.wh.version(), D2), [str(DAY), str(D2)])   # 标准变了要重算
+        profit.refresh(self.wh, today=D2)
+        got = profit.customers(self.wh, {'from': '2026-10-16', 'to': '2026-10-16'})
+        self.assertAlmostEqual({r[3]: dict(zip(got['cols'], r)) for r in got['rows']}['得物']['inc'], 18)
+        self.assertNotIn('坏', dewu.rates(self.home/'dewu_rates.json'))
+
     def test_matrix_bands_and_weight_source(self):
         profit.refresh(self.wh, today=DAY)
         got = profit.matrix(self.wh, {'from': '2026-10-15', 'to': '2026-10-15', 'edges': [0.5, 1, 2, 10]})

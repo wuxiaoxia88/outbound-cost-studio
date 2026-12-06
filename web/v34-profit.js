@@ -141,7 +141,7 @@ function pfScope(){const s=PF.status,types=PF.data?[...new Set(PF.data.rows.map(
   <div class="field act-field">${btn('导出 Excel','data-pfexport '+(PF.data?'':'disabled'))}</div>
   <span role="status" class="hint" style="margin-left:auto">${PF.loading?'正在更新…':PF.data?`${esc(PF.data.from||PF.from)} 至 ${esc(PF.data.to||PF.to)} · ${PF.data.days} 天`:''}</span></div></section>`}
 function pfNotes(all){const s=PF.status,sync=s?.sync||{};
-  return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值，负数为补贴）+ 线下操作成本 + 公共成本。毛利只扣线上成本，纯利再扣线下操作成本和公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。</p>
+  return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值，负数为补贴）+ 线下操作成本 + 公共成本。毛利只扣线上成本，纯利再扣线下操作成本和公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。得物品牌直发（非关系网点的件）收入按总部结算标准（省份 × 重量段），出港账单先挂的中转派费结算时清零，只计线下操作（含取件）和公共成本。</p>
   <p class="hint">盈亏数据按总部 T-3 周期同步${sync.finished?`，最近一次 ${esc(String(sync.finished).slice(0,16).replace('T',' '))}`:''}${s?.stale?` · ${s.stale} 天待重算 ${btn('立即重算','data-pfrefresh')}`:''}${pfPolicyPending()?' · <span class="badge warn">所选月份政策未回算</span> 部分政策日结 90%，次月 10 日左右回算补齐':''}${all.n&&all.m<all.n?` · ${int(all.n-all.m)} 票无出港账单（按总部口径）`:''}${PF.data?.biz?.length?` · 件类型：${PF.data.biz.map(([k,n])=>esc(k||'（空）')+' '+int(n)).join('、')}${PF.biz!=='all'?`（当前：${pfBizLabel()}）`:''}`:''}</p></section>`}
 function pfKpis(a,days){const per=v=>a.n?v/a.n:0,k=(label,v,sub,cls='')=>`<div class="kpi"><span class="k">${label}</span><span class="v num ${cls}">${v}</span><span class="s">${sub}</span></div>`;
   return `<section class="kpis pf-kpis">${k('票数',int(a.n),'日均 '+int(a.n/days))}${k('收入（不含增值）',int(a.inc),'单票 '+f3(per(a.inc)))}${k('真实成本',int(a.cost),'单票 '+f3(per(a.cost)))}${k('其中政策补贴',int(a.pol),'单票 '+f3(per(a.pol)))}
@@ -197,7 +197,7 @@ function pfExport(){const q=PF.q.trim(),list=PF.data.rows.filter(r=>(!PF.type||r
   const all=pfCalc(list.reduce(pfAdd,{}));
   const sheets=[{name:'说明',headers:['项目','内容'],rows:[['日期（揽收）',`${PF.data.from||PF.from} 至 ${PF.data.to||PF.to}（${days} 天）`],['件范围',pfBizLabel()],['包月费分摊',{ticket:'按票数',flow:'按流向重量段',none:'不分摊'}[PF.zc]],
      ['结算对象类型',PF.type||'全部'],['搜索',q||'无'],['线下操作成本与公共成本',pfPubItems().filter(i=>i.enabled).map(i=>`${PF_KIND[i.kind||'pub']}·${i.name} ${i.amount}${i.mode==='ticket'?' 元/票':' 元/月'}${i.start||i.end?`（${i.start||'…'}~${i.end||'…'}）`:''}`).join('；')||'未设置'],
-     ['线下操作成本（本范围单票）',r4(all.n?all.op/all.n:0)],['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值）+ 线下操作成本 + 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计'],
+     ['线下操作成本（本范围单票）',r4(all.n?all.op/all.n:0)],['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值）+ 线下操作成本 + 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计；得物品牌直发收入按总部结算标准，只计线下操作和公共成本'],
      ['票数',all.n],['真实成本',r2(all.cost)],['纯利',r2(all.net)],['导出时间',new Date().toLocaleString('zh-CN')]]},
    {name:'结算对象',headers:['结算对象类型','结算对象','规模档（日均票）','利润档（单票纯利）',...cols],rows:l1.map(({a,c})=>[a.t,a.l1,pfTier(c.n/days,cuts),pfPTier(c.net1,pc),...vals(c)])},
    {name:'面单账号明细',headers:['结算对象类型','结算对象','主客户','面单账号',...cols],rows:list.map(r=>{const c=pfCalc(r);return [r.t,r.l1,r.l2,r.l3,...vals(c)]}).sort((x,y)=>y[4]-x[4])}];

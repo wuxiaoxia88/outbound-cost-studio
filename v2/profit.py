@@ -3,6 +3,8 @@
 真实成本 = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（总部 1.05 = 0.95 + 面单加价 0.1）+ 包月费 + 政策 + 公共成本；
 出港账单的面单加价与总部面单成本里的 0.1 是同一笔（2026-12-04 用户确认），只计一次；owf 仅留作核对。
 无出港账单的件中转、派费用总部口径；增值费代收代付，收入和成本都不计。
+得物品牌直发（件类型「非关系网点的件」）：收入 = 总部结算标准（v2/dewu.py），出港账单先挂的中转派费结算时清零，
+线上成本全部记 0，只剩线下操作（含取件）和公共成本（2026-12-06 用户确认）。
 立方体只存原始合计，包月费模式与公共成本在查询或前端换算。立方体不写主库，避免备份与整理膨胀。
 """
 import calendar
@@ -14,9 +16,11 @@ from pathlib import Path
 import threading
 import time
 
+from v2 import dewu
+
 SHIP_RECHECK_DAYS = 45      # 出港库版本变化时，只重算最近 45 天（出港复核与巡检窗口内）
 WEIGHT_CAP = 30             # 0.1kg 格子上限，超过归入 30.1
-CUBE_SCHEMA = 4             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；4 = 无账单件中转再减出车费；变化时全部重算
+CUBE_SCHEMA = 5             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；4 = 无账单件中转再减出车费；5 = 得物件按结算标准；变化时全部重算
 SCOPES = {'all': None, 'nodirect': "coalesce(biz,'') NOT IN ('集团直链件','散件直链件')", 'own': "biz='本网点的件'"}   # 件范围
 MEASURES = ('n', 'm', 'inc', 'base', 'otr', 'odp', 'owf', 'bb', 'zc', 'zf', 'pol', 'bfp', 'tfp', 'hq', 'wt')
 _lock = threading.Lock()
@@ -45,12 +49,15 @@ def detail_files(wh):
     return {f.stem: f for f in sorted((home(wh)/'detail').glob('*/*/*.parquet'))}
 
 
+def dewu_rates(wh): return dewu.rates(home(wh)/'dewu_rates.json')
+
+
 def stale_days(wh, version, today=None):
-    """需要重算的揽收日：明细文件新增或变化；出港库版本变化时最近 45 天。"""
-    today = today or dt.date.today(); state = _state(wh); out = []
+    """需要重算的揽收日：明细文件新增或变化、结构版本或得物结算标准变化；出港库版本变化时最近 45 天。"""
+    today = today or dt.date.today(); state = _state(wh); out = []; ds = dewu.stamp(dewu_rates(wh))
     for day, f in detail_files(wh).items():
         s = state.get(day); mtime = f.stat().st_mtime
-        if not s or s.get('mtime') != mtime or s.get('schema') != CUBE_SCHEMA: out.append(day)
+        if not s or s.get('mtime') != mtime or s.get('schema') != CUBE_SCHEMA or s.get('dewu') != ds: out.append(day)
         elif s.get('version') != version and dt.date.fromisoformat(day) >= today-dt.timedelta(days=SHIP_RECHECK_DAYS): out.append(day)
     return out
 
@@ -59,22 +66,25 @@ def build_day(c, wh, day, src):
     """单日立方体：盈亏明细左连出港账单（同运单多行按补收合计），写 cube/day.parquet。"""
     target = home(wh)/'cube'/f'{day}.parquet'; target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name+'.tmp')
+    dr = dewu_rates(wh); D = f"biz='{dewu.BIZ}'"
+    z = lambda e: f"CASE WHEN {D} THEN 0 ELSE {e} END"          # 得物件：线上成本记 0
     out_car = 'coalesce(zcOutcarFee,0)' if 'zcOutcarFee' in {r[0] for r in c.execute(f"DESCRIBE SELECT * FROM read_parquet({sql_str(src)})").fetchall()} else '0'
     c.execute(f"""COPY (
       WITH p AS (SELECT * FROM read_parquet({sql_str(src)})),
       s AS (SELECT waybill, sum(transit) tr, sum(dispatch) dp, sum(waybill_fee) wf, max(weight) FILTER (WHERE state=1) w
             FROM ship WHERE state IN (1,2) AND waybill IN (SELECT billCode FROM p) GROUP BY waybill),
-      j AS (SELECT p.*, s.waybill IS NOT NULL AS matched, coalesce(s.tr,0) tr, coalesce(s.dp,0) dp, coalesce(s.wf,0) wf,
-                   coalesce(s.w, p.settleWeight, 0) AS w FROM p LEFT JOIN s ON s.waybill=p.billCode)
+      j0 AS (SELECT p.*, s.waybill IS NOT NULL AS matched, coalesce(s.tr,0) tr, coalesce(s.dp,0) dp, coalesce(s.wf,0) wf,
+                   coalesce(s.w, p.settleWeight, 0) AS w, coalesce(p.businessType,'') AS biz FROM p LEFT JOIN s ON s.waybill=p.billCode),
+      j AS (SELECT j0.*, {dewu.amount_sql('j0.w')} AS dw FROM j0 {dewu.join_sql(dr, dewu.short_sql('j0.provinceName'))})
       SELECT billDate AS day, coalesce(accountUserTypeStr,'') AS t, coalesce(accountUserName,'') AS l1, coalesce(mainCustomerName,'') AS l2,
-             coalesce(NULLIF(wayBillName,''), wayBillCode, '') AS l3, coalesce(provinceName,'') AS prov, coalesce(businessType,'') AS biz,
+             coalesce(NULLIF(wayBillName,''), wayBillCode, '') AS l3, coalesce(provinceName,'') AS prov, biz,
              CAST(CASE WHEN w<=0 THEN 0 WHEN w>{WEIGHT_CAP} THEN {WEIGHT_CAP}+0.1 ELSE ceil(w*10)/10 END AS DECIMAL(6,1)) AS wcell,
              count(*) AS n, count(*) FILTER (WHERE matched) AS m,
-             sum(totalIncome-coalesce(valueAddedFeeIncome,0)) AS inc,
-             sum(CASE WHEN matched THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)-{out_car}+coalesce(deliveryFeeCost,0) END) AS base,   -- 出港中转 = 总部中转 − 包月费 − 出车费
-             sum(CASE WHEN matched THEN tr END) AS otr, sum(CASE WHEN matched THEN dp END) AS odp, sum(CASE WHEN matched THEN wf END) AS owf,
-             sum(buyBillFeeCost) AS bb, sum(zcByFee) AS zc, sum(zcByFeeFlow) AS zf, sum(policyFee) AS pol,
-             sum(billFineFeePolicy) AS bfp, sum(transitFeePolicy) AS tfp, sum(totalCost-coalesce(valueAddedFeeCost,0)) AS hq, sum(w) AS wt
+             sum(CASE WHEN {D} THEN dw ELSE totalIncome-coalesce(valueAddedFeeIncome,0) END) AS inc,
+             sum({z(f"CASE WHEN matched THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)-{out_car}+coalesce(deliveryFeeCost,0) END")}) AS base,   -- 出港中转 = 总部中转 − 包月费 − 出车费
+             sum({z('CASE WHEN matched THEN tr END')}) AS otr, sum({z('CASE WHEN matched THEN dp END')}) AS odp, sum({z('CASE WHEN matched THEN wf END')}) AS owf,
+             sum({z('buyBillFeeCost')}) AS bb, sum({z('zcByFee')}) AS zc, sum({z('zcByFeeFlow')}) AS zf, sum({z('policyFee')}) AS pol,
+             sum({z('billFineFeePolicy')}) AS bfp, sum({z('transitFeePolicy')}) AS tfp, sum(totalCost-coalesce(valueAddedFeeCost,0)) AS hq, sum(w) AS wt
       FROM j GROUP BY ALL) TO {sql_str(tmp)} (FORMAT PARQUET, COMPRESSION ZSTD)""")
     os.replace(tmp, target)
 
@@ -95,7 +105,7 @@ def refresh(wh, days=None, today=None):
                     if not f: continue
                     mtime = f.stat().st_mtime
                     build_day(c, wh, day, f)
-                    state[day] = {'mtime': mtime, 'version': version, 'schema': CUBE_SCHEMA}
+                    state[day] = {'mtime': mtime, 'version': version, 'schema': CUBE_SCHEMA, 'dewu': dewu.stamp(dewu_rates(wh))}
                     _save_state(wh, state); _job['done'] += 1
                 for day in set(state)-set(files):          # 明细被删除的日期
                     (home(wh)/'cube'/f'{day}.parquet').unlink(missing_ok=True); state.pop(day)
