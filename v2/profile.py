@@ -43,7 +43,7 @@ def _zc(mode):
     raise ValueError('包月费模式无效')
 
 
-def _cost(zc): return f"sum(base+bb+{zc}+pol)::DOUBLE + sum(n*coalesce(r.rate,0))::DOUBLE + sum(n*coalesce(o.rate,0))::DOUBLE"
+def _cost(zc): return f"sum(base+bb+{zc}+pol)::DOUBLE + sum(n*coalesce(r.rate,0))::DOUBLE + {profit.OP_SUM}::DOUBLE"
 
 
 def _w(): return f"LEAST(CAST(wcell AS DOUBLE), {W_CAP})"

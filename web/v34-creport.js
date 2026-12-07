@@ -210,7 +210,7 @@ function ensureCss(){if(!document.getElementById('crpCss')){const s=document.cre
 /* ---------- 类型汇总报告 ---------- */
 function typeRows(D){const I=Object.fromEntries(D.cols.map((k,i)=>[k,i]));
   return D.rows.map(a=>{const r={cur:!!a[I.cur],l1:a[I.l1],type:a[I.type],prov:short(a[I.prov]),w:a[I.w],n:a[I.n],inc:a[I.inc],base:a[I.online],bb:0,zc:0,pol:0,op:a[I.op],pub:a[I.pub],wt:a[I.wt]};
-    r.online=r.base;r.cost=r.online+r.op+r.pub;r.gross=r.inc-r.online;r.net=r.inc-r.cost;r.b=bandOf(r.w);r.key=r.type==='DW'&&D.type==='ALL'?r.l1+'（得物）':r.l1;return r})}
+    r.online=r.base;r.cost=r.online+r.op+r.pub;r.gross=r.inc-r.online;r.net=r.inc-r.cost;r.b=bandOf(r.w);r.key=r.type==='DW'&&D.type==='ALL'?r.l1+'（得物）':r.type==='ZL'&&D.type==='ALL'?r.l1+'（直链）':r.l1;return r})}
 function typeCustomers(D){const rows=typeRows(D),cur=rows.filter(r=>r.cur),prev=rows.filter(r=>!r.cur);
   return {rows,cur,prev,cust:by(cur,r=>r.key).map(c=>({...c,type:c.rows[0].type,l1:c.rows[0].l1,prev:sum(prev.filter(r=>r.key===c.k))})).sort((a,b)=>b.net-a.net)}}
 function mini(items,lab,tot,mxu){return items.map(x=>{const v=x.net/x.n,w=Math.min(50,Math.abs(v)/mxu*50);return `<div class="mb"><span>${lab(x)}</span><span class="s">${p1(x.n/tot)}</span><span class="b"><i style="${v>=0?`left:50%;width:${w}%;background:var(--pos)`:`right:50%;width:${w}%;background:var(--neg)`}"></i></span><span class="v ${cls(x.net)}">${sg(x.net)}</span></div>`}).join('')}
@@ -225,22 +225,22 @@ function bubble(cs,days){if(!cs.length)return '';const W=1000,H=320,x0=56,lx=v=>
 function typeHtml(D,opt={}){const {cur,prev,cust}=typeCustomers(D),S1=sum(cur),S0=sum(prev),per=D.period,days=D.days||1,pdays=D.prevDays||1,loss=cust.filter(c=>c.net<0),isAll=D.type==='ALL',L=D.typeLabel;
   const pv=by(cur,r=>r.prov).sort((a,b)=>b.n-a.n),bd=BANDS.map((x,i)=>({k:i,l:x[2],...sum(cur.filter(r=>r.b===i))}));
   const posP=pv.filter(p=>p.net>0).sort((a,b)=>b.net-a.net),negP=pv.filter(p=>p.net<0).sort((a,b)=>a.net-b.net),nm=xs=>xs.slice(0,3).map(p=>`${p.k}（${sg(p.net)}）`).join('、');
-  const say=[`${esc(per.label)} ${cust.length} 个${isAll?'结算对象':'客户'}，净利 <b>${sg(S1.net)}</b> 元，净利率 <b>${pr(S1.net,S1.inc)}</b>，单票 ${f3(u(S1))}${S0.n?`；比上期${u(S1)>=u(S0)?'提高':'下降'} ${Math.abs(u(S1)-u(S0)).toFixed(3)} 元/票`:''}。`,
+  const say=[`${esc(per.label)} ${cust.length} 个${isAll?'结算对象':D.type==='ZL'?'项目':'客户'}，净利 <b>${sg(S1.net)}</b> 元，净利率 <b>${pr(S1.net,S1.inc)}</b>，单票 ${f3(u(S1))}${S0.n?`；比上期${u(S1)>=u(S0)?'提高':'下降'} ${Math.abs(u(S1)-u(S0)).toFixed(3)} 元/票`:''}。`,
     `贡献最大：${cust.slice(0,3).map(c=>`${esc(c.k)}（${sg(c.net)}）`).join('、')}；${loss.length?`${loss.length} 个亏损，合计 ${sg(sum(loss).net)}，最大是 ${esc(loss[loss.length-1].k)}（${sg(loss[loss.length-1].net)}）。`:'没有亏损。'}`,
     `赚在 ${nm(posP)||'—'}；亏在 ${nm(negP)||'—'}。`];
   if(D.type==='K2')say.push(`K2 月结：网点每月先垫资约 <b>${wan(S1.inc/days*30)}</b> 元。`);
   const costs=(D.items||[]).filter(x=>x.mode==='ticket'&&(!x.end||x.end>=per.from.slice(0,7))&&(!x.start||x.start<=per.to.slice(0,7))).map(x=>`${esc(x.name.replace(/（.*$/,''))} ${(+x.amount).toFixed(2)}`);
   const kp=(l,v,s,c='')=>`<div class="kpi"><span>${l}</span><b class="${c}">${v}</b><i>${s}</i></div>`;
-  let h=`<section class="pg"><div class="sub">瑞安二部 · 客户利润分析报告 · 类型汇总</div><h1>${esc(L)}</h1><div class="meta"><span>期间 <b>${esc(per.from)} ~ ${esc(per.to)}</b>（${esc(per.label)}，数据 ${days} 天；对比 ${esc(per.prevLabel)}）</span><span>不含集团直链件、散件直链件</span></div>
-   <div class="kpis">${kp('客户数 / 亏损',`${cust.length} / ${loss.length}`,`亏损合计 ${sg(sum(loss).net)}`)}${kp('票数',f0(S1.n),`日均 ${f0(S1.n/days)}${S0.n?`，较上期 ${(S1.n/days-S0.n/pdays>=0?'+':'−')+f0(Math.abs(S1.n/days-S0.n/pdays))}/天`:''}`)}
+  let h=`<section class="pg"><div class="sub">瑞安二部 · 客户利润分析报告 · 类型汇总</div><h1>${esc(L)}</h1><div class="meta"><span>期间 <b>${esc(per.from)} ~ ${esc(per.to)}</b>（${esc(per.label)}，数据 ${days} 天；对比 ${esc(per.prevLabel)}）</span><span>${zlNote(D)}</span></div>
+   <div class="kpis">${kp(D.type==='ZL'?'项目数 / 亏损':'客户数 / 亏损',`${cust.length} / ${loss.length}`,`亏损合计 ${sg(sum(loss).net)}`)}${kp('票数',f0(S1.n),`日均 ${f0(S1.n/days)}${S0.n?`，较上期 ${(S1.n/days-S0.n/pdays>=0?'+':'−')+f0(Math.abs(S1.n/days-S0.n/pdays))}/天`:''}`)}
     ${kp('毛利 / 毛利率',wan(S1.gross),`毛利率 <b>${pr(S1.gross,S1.inc)}</b>`,cls(S1.gross))}${kp('净利 / 净利率',wan(S1.net),`净利率 <b>${pr(S1.net,S1.inc)}</b> · 单票 ${f3(u(S1))}`,cls(S1.net))}</div>
    <ul class="say">${say.map(x=>`<li>${x}</li>`).join('')}</ul>
-   <div class="caveat">口径同单客户报告：线上成本 = 出港账单中转派费 + 面单 + 包月费 + 面单政策；线下成本：${costs.join('、')||'未设置'} 元/票。客户类型按名称和结算对象类型自动判断（可在客户报告里手工改）；得物直联分润件单独成一类。</div></section>`;
+   <div class="caveat">口径同单客户报告：线上成本 = 出港账单中转派费 + 面单 + 包月费 + 面单政策；线下成本：${costs.join('、')||'未设置'} 元/票。客户类型按名称和结算对象类型自动判断（可在客户报告里手工改）；得物直联分润件单独成一类。${isAll||D.type==='ZL'?'直链分润件（集团直链件、散件直链件）按项目列出：收入 = 门户对总结算明细 / 成本直链账单的网点结算金额（已结算用实际，未结算用预估，查不到的按平均估算），下级网点揽的件金额转给下级网点，不计取件外包。':''}</div></section>`;
   if(isAll){const ts=Object.keys(D.types).map(k=>({k,...sum(cur.filter(r=>r.type===k)),c:new Set(cur.filter(r=>r.type===k).map(r=>r.key)).size})).filter(x=>x.n);
     h+=`<section class="pg"><h2>各类型汇总</h2><table><tr><th>类型</th><th>客户数</th><th>票数</th><th>占比</th><th>单票实收</th><th>单票成本</th><th>单票净利</th><th>毛利率</th><th>净利率</th><th>净利</th><th>利润占比</th></tr>${ts.map(x=>`<tr><td>${esc(D.types[x.k])}</td><td>${x.c}</td><td>${f0(x.n)}</td><td>${p1(x.n/S1.n)}</td><td>${d3(x.inc/x.n)}</td><td>${d3(x.cost/x.n)}</td><td class="${cls(x.net)}">${f3(u(x))}</td><td>${pr(x.gross,x.inc)}</td><td class="${cls(x.net)}">${pr(x.net,x.inc)}</td><td class="${cls(x.net)}">${sg(x.net)}</td><td>${S1.net?p1(x.net/S1.net):'—'}</td></tr>`).join('')}
      <tr><td><b>合计</b></td><td>${cust.length}</td><td>${f0(S1.n)}</td><td>100%</td><td>${d3(S1.inc/S1.n)}</td><td>${d3(S1.cost/S1.n)}</td><td class="${cls(S1.net)}">${f3(u(S1))}</td><td>${pr(S1.gross,S1.inc)}</td><td class="${cls(S1.net)}">${pr(S1.net,S1.inc)}</td><td class="${cls(S1.net)}">${sg(S1.net)}</td><td>100%</td></tr></table></section>`}
   const shown=isAll?cust.filter((c,i)=>i<50||c.net<0):cust,rest=cust.length-shown.length;
-  h+=`<section class="pg"><h2>一、客户排行<small>按净利从高到低；红底 = 亏损${isAll?'；列前 50 名和全部亏损客户，其余见 Excel':''}</small></h2><table class="rank"><tr><th>#</th><th>客户</th>${isAll?'<th>类型</th>':''}<th>日均</th><th>均重</th><th>实收</th><th>成本</th><th>单票净利</th><th>净利率</th><th>净利</th><th>较上期</th><th>主要流向</th><th>主要重量段</th></tr>
+  h+=`<section class="pg"><h2>一、${D.type==='ZL'?'项目':'客户'}排行<small>按净利从高到低；红底 = 亏损${isAll?'；列前 50 名和全部亏损客户，其余见 Excel':''}</small></h2><table class="rank"><tr><th>#</th><th>客户</th>${isAll?'<th>类型</th>':''}<th>日均</th><th>均重</th><th>实收</th><th>成本</th><th>单票净利</th><th>净利率</th><th>净利</th><th>较上期</th><th>主要流向</th><th>主要重量段</th></tr>
    ${shown.map(c=>{const i=cust.indexOf(c),tp=by(c.rows,r=>r.prov).sort((a,b)=>b.n-a.n).slice(0,2).map(p=>`${p.k} ${p1(p.n/c.n)}`).join('、'),bb=by(c.rows,r=>r.b).sort((a,b)=>b.n-a.n)[0];
      return `<tr class="${c.net<0?'lossrow':''}"><td>${i+1}</td><td>${esc(c.k)}</td>${isAll?`<td class="mut">${esc(c.type)}</td>`:''}<td>${f0(c.n/days)}</td><td>${(c.wt/c.n).toFixed(2)}</td><td>${d3(c.inc/c.n)}</td><td>${d3(c.cost/c.n)}</td><td class="${cls(c.net)}">${f3(u(c))}</td><td>${pr(c.net,c.inc)}</td><td class="${cls(c.net)}"><b>${sg(c.net)}</b></td><td class="${cls(c.net-c.prev.net)}">${c.prev.n?sg(c.net-c.prev.net):'新'}</td><td class="mut">${tp}</td><td class="mut">${BANDS[bb.k][2]}kg ${p1(bb.n/c.n)}</td></tr>`}).join('')}</table>${rest?`<div class="hint">其余 ${rest} 个盈利客户见 Excel。</div>`:''}</section>`;
   const hist=by(cur,r=>r.w).sort((a,b)=>a.k-b.k),mxB=Math.max(...bd.map(x=>Math.abs(x.net)));
@@ -259,9 +259,11 @@ function typeHtml(D,opt={}){const {cur,prev,cust}=typeCustomers(D),S1=sum(cur),S
     return `<div class="cc ${c.net<0?'loss':''}"><h4><span>${esc(c.k)}</span><em>日均 ${f0(c.n/days)} · 均重 ${(c.wt/c.n).toFixed(2)}kg</em></h4><div class="km"><div><span>净利</span><b class="${cls(c.net)}">${sg(c.net)}</b></div><div><span>净利率</span><b>${pr(c.net,c.inc)}</b></div><div><span>实收/成本</span><b>${d3(c.inc/c.n)}</b>/${d3(c.cost/c.n)}</div><div><span>较上期</span><b class="${cls(c.net-c.prev.net)}">${c.prev.n?sg(c.net-c.prev.net):'新'}</b></div></div>
      <div class="two"><div><h5>主要流向</h5>${mini(p5,x=>x.k,c.n,mxu)}</div><div><h5>重量段</h5>${mini(bs,x=>BANDS[x.k][2],c.n,mxu)}</div></div><p class="why">${c.net>=0?`赚在 ${pos.map(p=>`${p.k}（${sg(p.net)}）`).join('、')||'—'}`:`单票实收比成本低 ${Math.abs(u(c)).toFixed(3)}，亏在 ${neg.map(p=>`${p.k}（${sg(p.net)}）`).join('、')||'—'}`}。</p></div>`}).join('')}</div></section>`;
   return `<div class="crp">${h}</div>`}
+function zlNote(D){if(D.type!=='ALL'&&D.type!=='ZL')return '不含集团直链件、散件直链件';const z=D.zl||{},s=z.sync;
+  return `含直链分润件${s?.finished?`（直链结算同步 ${esc(String(s.finished).slice(0,10))}`:'（直链结算尚未同步，按平均估算'}${z.transfer?`；转下级网点 ${f0(z.transfer)} 元`:''}${z.est?`；估算 ${f0(z.est)} 票`:''}）`}
 function mainMembers(cust,days){const k=30/(days||30);return cust.filter(c=>c.n*k>=3000||Math.abs(c.net*k)>=2000)}
 /* 合并 PDF 附录顺序：亏损客户在前（亏得多的先），再按净利从高到低；scope = main（主要客户）或 all */
-function attachList(D,scope){const {cust}=typeCustomers(D),xs=(scope==='all'?cust:mainMembers(cust,D.days)).filter(c=>c.type!=='DW'||D.type==='DW');
+function attachList(D,scope){const {cust}=typeCustomers(D),xs=(scope==='all'?cust:mainMembers(cust,D.days)).filter(c=>c.type!=='ZL'&&(c.type!=='DW'||D.type==='DW'));
   return [...xs.filter(c=>c.net<0).sort((a,b)=>a.net-b.net),...xs.filter(c=>c.net>=0)].map(c=>c.l1)}
 function typeSheets(D){const {cur,cust}=typeCustomers(D),r4=v=>Math.round((v||0)*1e4)/1e4,r2=v=>Math.round((v||0)*100)/100;
   const line=x=>[x.n,r2(x.inc),r2(x.online),r2(x.op+x.pub),r2(x.cost),r2(x.gross),r2(x.net),x.inc?r4(x.gross/x.inc):'',x.inc?r4(x.net/x.inc):'',r4(x.inc/x.n),r4(x.cost/x.n),r4(x.net/x.n),r4(x.wt/x.n)];

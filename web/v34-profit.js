@@ -5,8 +5,9 @@ const PF={status:null,from:null,to:null,preset:null,data:null,mx:null,sel:null,m
   zc:'ticket',biz:'all',params:null,pubOpen:false,pubDraft:null,pubSaving:false,oldPub:0,tiers:'500,1000,3000,5000,10000',ptiers:'0,0.1,0.3',edges:'0.5,1,2,3,5,10'};
 const PF_KEYS=['n','m','inc','base','otr','odp','owf','bb','zc','zf','pol','bfp','tfp','hq','wt','pub','op'];
 // 公共成本存服务端（全站共用）；本机只记显示偏好。旧版本机的“公共成本 元/票”留作迁移提示。
-try{const p=JSON.parse(localStorage.getItem('cost-studio-profit')||'{}');for(const k of ['zc','biz','tiers','ptiers','edges','metric'])if(p[k]!=null)PF[k]=p[k];PF.oldPub=+p.pub||0}catch{}
-function pfRemember(){try{localStorage.setItem('cost-studio-profit',JSON.stringify({zc:PF.zc,biz:PF.biz,tiers:PF.tiers,ptiers:PF.ptiers,edges:PF.edges,metric:PF.metric}))}catch{}}
+try{const p=JSON.parse(localStorage.getItem('cost-studio-profit')||'{}');for(const k of ['zc','biz','tiers','ptiers','edges','metric'])if(p[k]!=null)PF[k]=p[k];PF.oldPub=+p.pub||0;
+  if(!p.zl&&PF.biz==='nodirect')PF.biz='all'}catch{}   // v3.24.0 起直链件按结算金额计入，件范围默认改回「全部」
+function pfRemember(){try{localStorage.setItem('cost-studio-profit',JSON.stringify({zl:1,zc:PF.zc,biz:PF.biz,tiers:PF.tiers,ptiers:PF.ptiers,edges:PF.edges,metric:PF.metric}))}catch{}}
 const pfAdd=(a,r)=>{for(const k of PF_KEYS)a[k]=(a[k]||0)+(+r[k]||0);return a};
 const pfZc=a=>PF.zc==='ticket'?a.zc:PF.zc==='flow'?a.zf:0;
 // 真实成本 = 线上（系统）成本 + 线下操作成本 + 公共成本；毛利 = 收入 − 线上成本；纯利再扣线下操作和公共成本。
@@ -94,13 +95,13 @@ function pfPick(i){const x=PF.sug?.[i];if(!x)return;
   PF.q=x.name;PF.sel=x.l1;PF.open.add('1|'+x.l1);if(x.lv===3)PF.open.add('1|'+x.l1+'|'+(x.l2||''));
   render();pfLoadMatrix()}
 // ---------- 公共成本参数编辑 ----------
-const PF_BIZ=[['all','全部','总部盈亏明细的全部件'],['nodirect','不含直链件','去掉集团直链件、散件直链件（没有出港账单，收入成本接近 0）'],['own','只看本网点的件','与平台「结算对象毛利」同口径']];
+const PF_BIZ=[['all','全部','总部盈亏明细的全部件'],['nodirect','不含直链件','去掉集团直链件、散件直链件（收入按直链结算同步的网点金额）'],['own','只看本网点的件','与平台「结算对象毛利」同口径']];
 const pfBizLabel=()=>PF_BIZ.find(x=>x[0]===PF.biz)?.[1]||'全部';
 const pfPubItems=()=>PF.params?.items||[];
 const PF_KIND={op:'线下操作成本',pub:'公共成本'};
 function pfPubLabel(){if(!pfPubItems().some(i=>i.enabled))return PF.params?'未设置 · 添加':'读取中';
   if(!PF.data)return '编辑';const a=PF.data.rows.reduce(pfAdd,{});return `操作 ${f3(a.n?a.op/a.n:0)} · 公共 ${f3(a.n?a.pub/a.n:0)} 元/票 · 编辑`}
-const pfNewItem=(name='',mode='ticket',amount=0,kind='pub')=>({id:'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name,kind,mode,amount,enabled:true,start:null,end:null,note:''});
+const pfNewItem=(name='',mode='ticket',amount=0,kind='pub')=>({id:'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name,kind,mode,amount,enabled:true,start:null,end:null,note:'',skipDirect:false});
 function pfPubEditor(){const d=PF.pubDraft,p=PF.params||{};
   const row=(x,i)=>`<tr data-pfi="${i}"><td><input type="checkbox" class="pfp" data-k="enabled" ${x.enabled?'checked':''} aria-label="启用"></td>
    <td><select class="btn pfp" data-k="kind" aria-label="类别">${opt('op',x.kind==='op','线下操作成本')}${opt('pub',(x.kind||'pub')==='pub','公共成本')}</select></td>
@@ -108,13 +109,14 @@ function pfPubEditor(){const d=PF.pubDraft,p=PF.params||{};
    <td><select class="btn pfp" data-k="mode">${opt('ticket',x.mode==='ticket','元/票')}${opt('month',x.mode==='month','每月固定额（元）')}</select></td>
    <td><input class="pf-in pf-num pfp" data-k="amount" type="number" step="0.01" min="0" value="${x.amount}" style="width:110px"></td>
    <td><input class="pf-in pfp" data-k="start" type="month" value="${x.start||''}"></td><td><input class="pf-in pfp" data-k="end" type="month" value="${x.end||''}"></td>
+   <td>${x.kind==='op'&&x.mode==='ticket'?`<input type="checkbox" class="pfp" data-k="skipDirect" ${x.skipDirect?'checked':''} aria-label="直链件不计" title="直链件（字节逆向等）的业务员部分由总部直付，网点不付这一项">`:''}</td>
    <td><input class="pf-in pfp" data-k="note" value="${esc(x.note||'')}" style="width:140px"></td><td>${btn('删除','data-pfpdel="'+i+'"')}</td></tr>`;
-  const line=(label,r)=>Object.entries(r||{}).filter(([,x])=>x.rate).map(([ym,x])=>`${label} ${ym}：元/票项 ${f3(x.ticket)}${x.fixed?` + 固定额 ${int(x.fixed)} 元 × ${x.days} 天/当月天数 ÷ ${int(x.n)} 票`:''} = <b>${f3(x.rate)}</b> 元/票`);
+  const line=(label,r)=>Object.entries(r||{}).filter(([,x])=>x.rate).map(([ym,x])=>`${label} ${ym}：元/票项 ${f3(x.ticket)}${x.fixed?` + 固定额 ${int(x.fixed)} 元 × ${x.days} 天/当月天数 ÷ ${int(x.n)} 票`:''} = <b>${f3(x.rate)}</b> 元/票${x.skip?`（直链件少 ${f3(x.skip)}）`:''}`);
   const rates=[...line('线下操作成本',PF.data?.opRates),...line('公共成本',PF.data?.pubRates)].join('<br>');
   return `<section class="panel pf-pub" aria-label="线下操作成本与公共成本设置"><div class="panel-head"><h2>线下操作成本与公共成本</h2><span class="hint">保存后所有人看到同一组参数${p.updated?` · 最近修改 ${esc(p.updated.replace('T',' ').slice(0,16))}`:''}</span></div>
    ${PF.oldPub&&!pfPubItems().length?`<p class="hint">本机旧版设置过公共成本 ${PF.oldPub} 元/票，已预填为第一项，保存后生效。</p>`:''}
-   <div class="tw"><table class="list"><thead><tr><th>启用</th><th>类别</th><th>项目</th><th>计算方式</th><th>金额</th><th>开始月份</th><th>结束月份</th><th>备注</th><th></th></tr></thead><tbody>${d.map(row).join('')||'<tr><td colspan="9" class="hint">还没有项目</td></tr>'}</tbody></table></div>
-   <p class="hint">线下操作成本默认综合 0.3 元/票（取件、操作、客服、建包等），可改金额、按月份分段或停用。元/票：每票直接加。每月固定额：按该月已有数据的天数折算后，平摊到网点该月全部票数（含所有结算对象）。开始、结束月份留空表示一直有效。</p>
+   <div class="tw"><table class="list"><thead><tr><th>启用</th><th>类别</th><th>项目</th><th>计算方式</th><th>金额</th><th>开始月份</th><th>结束月份</th><th>直链件不计</th><th>备注</th><th></th></tr></thead><tbody>${d.map(row).join('')||'<tr><td colspan="10" class="hint">还没有项目</td></tr>'}</tbody></table></div>
+   <p class="hint">线下操作成本默认综合 0.3 元/票（取件、操作、客服、建包等），可改金额、按月份分段或停用。元/票：每票直接加。每月固定额：按该月已有数据的天数折算后，平摊到网点该月全部票数（含所有结算对象）。开始、结束月份留空表示一直有效。「直链件不计」：集团直链件、散件直链件的业务员部分由总部直接付，网点不付取件外包，勾选的元/票项目不算在直链件上（得物件照算）。</p>
    ${rates?`<p class="hint">当前日期范围：<br>${rates}</p>`:''}
    <div class="pf-pub-act">${btn('添加项目','data-pfpadd')}<button class="btn primary" data-pfpsave ${PF.pubSaving?'disabled':''}>${PF.pubSaving?'正在保存…':'保存'}</button>${btn('取消','data-pfpub')}</div></section>`}
 function pfPubToggle(){PF.pubOpen=!PF.pubOpen;
@@ -141,8 +143,8 @@ function pfScope(){const s=PF.status,types=PF.data?[...new Set(PF.data.rows.map(
   <div class="field act-field">${btn('导出 Excel','data-pfexport '+(PF.data?'':'disabled'))}</div>
   <span role="status" class="hint" style="margin-left:auto">${PF.loading?'正在更新…':PF.data?`${esc(PF.data.from||PF.from)} 至 ${esc(PF.data.to||PF.to)} · ${PF.data.days} 天`:''}</span></div></section>`}
 function pfNotes(all){const s=PF.status,sync=s?.sync||{};
-  return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值，负数为补贴）+ 线下操作成本 + 公共成本。毛利只扣线上成本，纯利再扣线下操作成本和公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。得物品牌直发（非关系网点的件）收入按总部结算标准（省份 × 重量段），出港账单先挂的中转派费结算时清零，只计线下操作（含取件）和公共成本。</p>
-  <p class="hint">盈亏数据按总部 T-3 周期同步${sync.finished?`，最近一次 ${esc(String(sync.finished).slice(0,16).replace('T',' '))}`:''}${s?.stale?` · ${s.stale} 天待重算 ${btn('立即重算','data-pfrefresh')}`:''}${pfPolicyPending()?' · <span class="badge warn">所选月份政策未回算</span> 部分政策日结 90%，次月 10 日左右回算补齐':''}${all.n&&all.m<all.n?` · ${int(all.n-all.m)} 票无出港账单（按总部口径）`:''}${PF.data?.biz?.length?` · 件类型：${PF.data.biz.map(([k,n])=>esc(k||'（空）')+' '+int(n)).join('、')}${PF.biz!=='all'?`（当前：${pfBizLabel()}）`:''}`:''}</p></section>`}
+  return `<section class="panel pf-note"><p><b>真实成本</b> = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值，负数为补贴）+ 线下操作成本 + 公共成本。毛利只扣线上成本，纯利再扣线下操作成本和公共成本。无出港账单的件中转、派费用总部口径；退件、拦截等增值费代收代付，不计入。得物品牌直发（非关系网点的件）收入按总部结算标准（省份 × 重量段），出港账单先挂的中转派费结算时清零，只计线下操作（含取件）和公共成本；有直链结算数据的按逐票结算金额。集团直链件、散件直链件收入 = 直链结算同步的网点结算金额（已结算用实际，未结算用预估，查不到的按平均估算），下级网点揽的件金额转给下级网点，不计取件外包。</p>
+  <p class="hint">盈亏数据按总部 T-3 周期同步${sync.finished?`，最近一次 ${esc(String(sync.finished).slice(0,16).replace('T',' '))}`:''}${s?.zl?` · 直链结算${s.zl.status==='failed'?' <span class="badge warn">最近一次同步失败</span>':''} 最近同步 ${esc(String(s.zl.finished||'').slice(0,16).replace('T',' '))}`:' · 直链结算尚未同步（直链件按平均估算）'}${s?.stale?` · ${s.stale} 天待重算 ${btn('立即重算','data-pfrefresh')}`:''}${pfPolicyPending()?' · <span class="badge warn">所选月份政策未回算</span> 部分政策日结 90%，次月 10 日左右回算补齐':''}${all.n&&all.m<all.n?` · ${int(all.n-all.m)} 票无出港账单（按总部口径）`:''}${PF.data?.biz?.length?` · 件类型：${PF.data.biz.map(([k,n])=>esc(k||'（空）')+' '+int(n)).join('、')}${PF.biz!=='all'?`（当前：${pfBizLabel()}）`:''}`:''}</p></section>`}
 function pfKpis(a,days){const per=v=>a.n?v/a.n:0,k=(label,v,sub,cls='')=>`<div class="kpi"><span class="k">${label}</span><span class="v num ${cls}">${v}</span><span class="s">${sub}</span></div>`;
   return `<section class="kpis pf-kpis">${k('票数',int(a.n),'日均 '+int(a.n/days))}${k('收入（不含增值）',int(a.inc),'单票 '+f3(per(a.inc)))}${k('真实成本',int(a.cost),'单票 '+f3(per(a.cost)))}${k('其中政策补贴',int(a.pol),'单票 '+f3(per(a.pol)))}
   ${k('毛利',int(a.gross),'单票 '+f3(per(a.gross)),pfCls(a.gross))}${k('纯利（扣线下操作、公共成本）',int(a.net),'单票 '+f3(per(a.net)),pfCls(a.net))}${k('总部口径毛利',int(a.hqGross),'真实比总部 '+signed(per(a.gross-a.hqGross)))}${k('有出港账单',pct(a.n?a.m/a.n:0),int(a.n-a.m)+' 票用总部口径')}</section>`}
@@ -197,7 +199,7 @@ function pfExport(){const q=PF.q.trim(),list=PF.data.rows.filter(r=>(!PF.type||r
   const all=pfCalc(list.reduce(pfAdd,{}));
   const sheets=[{name:'说明',headers:['项目','内容'],rows:[['日期（揽收）',`${PF.data.from||PF.from} 至 ${PF.data.to||PF.to}（${days} 天）`],['件范围',pfBizLabel()],['包月费分摊',{ticket:'按票数',flow:'按流向重量段',none:'不分摊'}[PF.zc]],
      ['结算对象类型',PF.type||'全部'],['搜索',q||'无'],['线下操作成本与公共成本',pfPubItems().filter(i=>i.enabled).map(i=>`${PF_KIND[i.kind||'pub']}·${i.name} ${i.amount}${i.mode==='ticket'?' 元/票':' 元/月'}${i.start||i.end?`（${i.start||'…'}~${i.end||'…'}）`:''}`).join('；')||'未设置'],
-     ['线下操作成本（本范围单票）',r4(all.n?all.op/all.n:0)],['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值）+ 线下操作成本 + 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计；得物品牌直发收入按总部结算标准，只计线下操作和公共成本'],
+     ['线下操作成本（本范围单票）',r4(all.n?all.op/all.n:0)],['公共成本（本范围单票）',r4(all.n?all.pub/all.n:0)],['真实成本口径','出港账单实扣（中转费合计 + 派费合计）+ 面单成本（0.95 + 面单加价 0.1，只计一次）+ 包月费 + 政策（总部实际值）+ 线下操作成本 + 公共成本；无出港账单的件中转、派费用总部口径；增值费代收代付不计；得物品牌直发收入按直链结算金额（没有的按总部结算标准），只计线下操作和公共成本；直链件收入按直链结算同步的网点金额，下级网点揽的转出，不计取件外包'],
      ['票数',all.n],['真实成本',r2(all.cost)],['纯利',r2(all.net)],['导出时间',new Date().toLocaleString('zh-CN')]]},
    {name:'结算对象',headers:['结算对象类型','结算对象','规模档（日均票）','利润档（单票纯利）',...cols],rows:l1.map(({a,c})=>[a.t,a.l1,pfTier(c.n/days,cuts),pfPTier(c.net1,pc),...vals(c)])},
    {name:'面单账号明细',headers:['结算对象类型','结算对象','主客户','面单账号',...cols],rows:list.map(r=>{const c=pfCalc(r);return [r.t,r.l1,r.l2,r.l3,...vals(c)]}).sort((x,y)=>y[4]-x[4])}];

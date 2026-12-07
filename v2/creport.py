@@ -21,8 +21,9 @@ from urllib.parse import urlencode
 from v2 import profit
 
 TYPES = {'K1': 'K1 预付款充值客户（先充值买单号）', 'K2': 'K2 月结客户（不买单号，网点垫资）', 'CK': 'CK 窗口客户',
-         'OT': '其他直营客户', 'SM': '业务员', 'A': '承包区', 'XS': '其他下级网点', 'NO': '无对象', 'DW': '直联分润件（得物）'}
-TYPE_ORDER = ['K1', 'K2', 'CK', 'OT', 'SM', 'DW', 'A', 'XS']           # 类型汇总报告可选的类型（另有 ALL = 全网点）
+         'OT': '其他直营客户', 'SM': '业务员', 'A': '承包区', 'XS': '其他下级网点', 'NO': '无对象', 'DW': '直联分润件（得物）',
+         'ZL': '直链分润件（字节逆向、微信小店逆向等，按项目）'}
+TYPE_ORDER = ['K1', 'K2', 'CK', 'OT', 'SM', 'DW', 'ZL', 'A', 'XS']           # 类型汇总报告可选的类型（另有 ALL = 全网点）
 DEWU = '非关系网点的件'
 AREAS = ['瑞安二部薰衣草', '瑞安二部马屿']          # 承包区（2026-12-06 用户确认只有这两个）
 CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium']
@@ -47,7 +48,7 @@ def save_type(wh, req):
     conf = type_conf(wh); name = str(req.get('l1') or '').strip()
     if name:
         t = req.get('type') or ''
-        if t and (t not in TYPES or t == 'DW'): raise ValueError('客户类型无效')
+        if t and (t not in TYPES or t in ('DW', 'ZL')): raise ValueError('客户类型无效')
         if t: conf['overrides'][name] = t
         else: conf['overrides'].pop(name, None)
     if isinstance(req.get('areas'), list): conf['areas'] = [str(a).strip() for a in req['areas'] if str(a).strip()][:50]
@@ -101,7 +102,7 @@ def reprice_data(wh, req):
         try:
             cube = profit._cube(wh); join, jargs, _, _ = profit._joins(c, cube, wh, a, b)
             rows = c.execute(f"""SELECT strftime(day, '%Y-%m') m, prov, CAST(wcell AS DOUBLE) w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc, sum(base+bb+zc+pol)::DOUBLE online,
-                   sum(n*coalesce(o.rate,0))::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub FROM {cube} LEFT JOIN {join}
+                   {profit.OP_SUM}::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub FROM {cube} LEFT JOIN {join}
                    WHERE day BETWEEN ? AND ? AND {_in(names)} AND {SCOPE} GROUP BY ALL""", jargs+[a, b]).fetchall()
             days = dict(c.execute(f"SELECT strftime(day, '%Y-%m'), count(DISTINCT day) FROM {cube} WHERE day BETWEEN ? AND ? GROUP BY 1", [a, b]).fetchall())
             sug = alias_suggest(c, cube, name, a - dt.timedelta(days=92), b, set(names))
@@ -169,9 +170,9 @@ def _report(wh, req):
             cube = profit._cube(wh)
             join, jargs, pubr, opr = profit._joins(c, cube, wh, pa, b)
             cells = c.execute(f"""SELECT day>=? AS cur, prov, CAST(wcell AS DOUBLE) w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc, sum(base)::DOUBLE base,
-                   sum(bb)::DOUBLE bb, sum(zc)::DOUBLE zc, sum(pol)::DOUBLE pol, sum(n*coalesce(o.rate,0))::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub, sum(wt)::DOUBLE wt
+                   sum(bb)::DOUBLE bb, sum(zc)::DOUBLE zc, sum(pol)::DOUBLE pol, {profit.OP_SUM}::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub, sum(wt)::DOUBLE wt
                    FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND {IN} AND {SCOPE} GROUP BY ALL""", [a]+jargs+[pa, b]).fetchall()
-            daily = c.execute(f"""SELECT day, sum(n)::DOUBLE, sum(inc)::DOUBLE, sum(base+bb+zc+pol)::DOUBLE+sum(n*coalesce(o.rate,0))::DOUBLE+sum(n*coalesce(r.rate,0))::DOUBLE
+            daily = c.execute(f"""SELECT day, sum(n)::DOUBLE, sum(inc)::DOUBLE, sum(base+bb+zc+pol)::DOUBLE+{profit.OP_SUM}::DOUBLE+sum(n*coalesce(r.rate,0))::DOUBLE
                    FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND {IN} AND {SCOPE} GROUP BY 1 ORDER BY 1""", jargs+[a, b]).fetchall()
             present = c.execute(f"SELECT count(DISTINCT day) FILTER (WHERE day>=?), count(DISTINCT day) FILTER (WHERE day<?), min(day) FILTER (WHERE day>=?), max(day) FILTER (WHERE day>=?) FROM {cube} WHERE day BETWEEN ? AND ?",
                                 [a, a, a, a, pa, b]).fetchone()
@@ -213,45 +214,61 @@ def _report(wh, req):
 
 def type_report(wh, req):
     """类型汇总报告：本期和上一期，每个客户 × 省 × 0.1kg（5kg 以上并一格）。得物件（非关系网点的件）单独成「直联分润件（得物）」；
-    曾用名并到现名。type = ALL 时返回全部类型。"""
+    集团直链件、散件直链件成「直链分润件」，按项目（字节逆向……）当作「客户」列出。曾用名并到现名。type = ALL 时返回全部类型。"""
     tp = str(req.get('type') or 'ALL')
     if tp != 'ALL' and tp not in TYPE_ORDER: raise ValueError('类型无效')
     p = period(req); a, b, pa, pb = p['from'], p['to'], p['prevFrom'], p['prevTo']
     conf = type_conf(wh); alias = {old: new for new, olds in conf['aliases'].items() for old in olds}
+    scope = '' if tp in ('ALL', 'ZL') else f'AND {SCOPE}'
+    zl = f"biz IN {profit.DIRECT}"
+    who = f"CASE WHEN {zl} THEN coalesce(NULLIF(zp,''), '{profit.ZL_UNMATCHED}') ELSE l1 END"
     with wh.activity():
         c = wh.cursor()
         try:
             cube = profit._cube(wh); join, jargs, _, _ = profit._joins(c, cube, wh, pa, b)
-            rows = c.execute(f"""SELECT day>=? AS cur, t, l1, biz={profit.sql_str(DEWU)} AS dw, prov, least(CAST(wcell AS DOUBLE), 5.1) w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc,
-                   sum(base+bb+zc+pol)::DOUBLE online, sum(n*coalesce(o.rate,0))::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub, sum(wt)::DOUBLE wt
-                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND {SCOPE} AND l1 NOT IN ('', '-') GROUP BY ALL""", [a]+jargs+[pa, b]).fetchall()
-            daily = c.execute(f"""SELECT day, t, l1, biz={profit.sql_str(DEWU)} dw, sum(n)::DOUBLE, sum(inc)::DOUBLE, sum(base+bb+zc+pol)::DOUBLE+sum(n*coalesce(o.rate,0))::DOUBLE+sum(n*coalesce(r.rate,0))::DOUBLE
-                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND {SCOPE} AND l1 NOT IN ('', '-') GROUP BY ALL""", jargs+[a, b]).fetchall()
+            kinds = f"biz={profit.sql_str(DEWU)} AS dw, {zl} AS zl"
+            rows = c.execute(f"""SELECT day>=? AS cur, t, {who} AS l1, {kinds}, prov, least(CAST(wcell AS DOUBLE), 5.1) w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc,
+                   sum(base+bb+zc+pol)::DOUBLE online, {profit.OP_SUM}::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub, sum(wt)::DOUBLE wt,
+                   sum(coalesce(zlt,0))::DOUBLE zlt, sum(coalesce(zle,0))::DOUBLE zle
+                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? {scope} AND ({zl} OR l1 NOT IN ('', '-')) GROUP BY ALL""", [a]+jargs+[pa, b]).fetchall()
+            daily = c.execute(f"""SELECT day, t, {who} AS l1, {kinds}, sum(n)::DOUBLE, sum(inc)::DOUBLE, sum(base+bb+zc+pol)::DOUBLE+{profit.OP_SUM}::DOUBLE+sum(n*coalesce(r.rate,0))::DOUBLE
+                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? {scope} AND ({zl} OR l1 NOT IN ('', '-')) GROUP BY ALL""", jargs+[a, b]).fetchall()
             present = c.execute(f"SELECT count(DISTINCT day) FILTER (WHERE day>=?), count(DISTINCT day) FILTER (WHERE day<?) FROM {cube} WHERE day BETWEEN ? AND ?", [a, a, pa, b]).fetchone()
         finally: c.close()
     cache = {}
-    def kind(l1, t, dw):
+    def kind(l1, t, dw, z):
+        if z: return 'ZL'
         if dw: return 'DW'
         k = (l1, t)
         if k not in cache: cache[k] = classify(l1, t, conf)[0]
         return cache[k]
-    out_rows, members, dmap = [], {}, {}
-    for cur, t, l1, dw, prov, w, n, inc, online, op, pub, wt in rows:
-        name = alias.get(l1, l1); k = kind(name, t, dw)
+    out_rows, members, dmap, zinfo = [], {}, {}, {'transfer': 0.0, 'est': 0.0}
+    for cur, t, l1, dw, z, prov, w, n, inc, online, op, pub, wt, zlt, zle in rows:
+        name = l1 if z else alias.get(l1, l1); k = kind(name, t, dw, z)
         if k == 'NO' or (tp != 'ALL' and k != tp): continue
         out_rows.append([1 if cur else 0, name, k, prov, w, n, inc, online, op, pub, wt])
-        if cur: members[(name, k)] = members.get((name, k), 0) + n
-    for d, t, l1, dw, n, inc, cost in daily:
-        name = alias.get(l1, l1); k = kind(name, t, dw)
+        if cur:
+            members[(name, k)] = members.get((name, k), 0) + n
+            zinfo['transfer'] += zlt or 0; zinfo['est'] += zle or 0
+    for d, t, l1, dw, z, n, inc, cost in daily:
+        name = l1 if z else alias.get(l1, l1); k = kind(name, t, dw, z)
         if k == 'NO' or (tp != 'ALL' and k != tp): continue
         x = dmap.setdefault(str(d), [0, 0, 0]); x[0] += n; x[1] += inc; x[2] += cost
     if not out_rows: raise ValueError(f'{p["label"]}没有{TYPES.get(tp, "全网点")}的票')
-    return {'type': tp, 'typeLabel': '全网点（直营、业务员、下级网点、得物直联分润件）' if tp == 'ALL' else TYPES[tp], 'types': {k: TYPES[k] for k in TYPE_ORDER},
+    return {'type': tp, 'typeLabel': '全网点（直营、业务员、下级网点、得物与直链分润件）' if tp == 'ALL' else TYPES[tp], 'types': {k: TYPES[k] for k in TYPE_ORDER},
             'period': {k: str(v) for k, v in p.items()}, 'days': present[0] or 0, 'prevDays': present[1] or 0,
             'cols': ['cur', 'l1', 'type', 'prov', 'w', 'n', 'inc', 'online', 'op', 'pub', 'wt'], 'rows': out_rows,
             'daily': sorted([[d, *v] for d, v in dmap.items()]),
             'members': sorted([{'l1': l, 'type': k, 'n': n} for (l, k), n in members.items()], key=lambda x: -x['n']),
+            'zl': {'transfer': round(zinfo['transfer'], 2), 'est': int(zinfo['est']), 'sync': zl_status(wh)},
             'items': [x for x in profit.params(wh)['items'] if x.get('enabled')]}
+
+
+def zl_status(wh):
+    """直链结算同步状态（数据与设置页、报告口径说明用）。"""
+    try: d = json.loads((profit.home(wh)/'zl'/'latest.json').read_text())
+    except (OSError, ValueError): return None
+    return {k: d.get(k) for k in ('finished', 'failed', 'status', 'summary', 'error', 'months')}
 
 
 def _chrome():

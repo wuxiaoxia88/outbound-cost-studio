@@ -1,5 +1,5 @@
 /* 「客户报告」页：选客户、期间（按天 / 按月 / 按季度）、流向图样式；预览、导出 PDF（服务端 Chrome）、打印、导出 Excel、改客户类型。 */
-const CR={mode:'cust',type:'K2',attach:'main',tdata:null,ttypes:{K1:'K1 预付款充值客户',K2:'K2 月结客户',CK:'CK 窗口客户',OT:'其他直营客户',SM:'业务员',DW:'直联分润件（得物）',A:'承包区',XS:'其他下级网点'},status:null,list:null,listKey:null,l1:'',kind:'month',month:'',quarter:'',from:'',to:'',map:'tile',data:null,loading:false,error:null,seq:0,pdfBusy:false};
+const CR={mode:'cust',type:'K2',attach:'main',tdata:null,ttypes:{K1:'K1 预付款充值客户',K2:'K2 月结客户',CK:'CK 窗口客户',OT:'其他直营客户',SM:'业务员',DW:'直联分润件（得物）',ZL:'直链分润件（按项目）',A:'承包区',XS:'其他下级网点'},status:null,list:null,listKey:null,l1:'',kind:'month',month:'',quarter:'',from:'',to:'',map:'tile',data:null,loading:false,error:null,seq:0,pdfBusy:false};
 function crMonths(){const s=CR.status;if(!s?.from)return [];const out=[];let [y,m]=s.from.slice(0,7).split('-').map(Number);const [ey,em]=s.to.slice(0,7).split('-').map(Number);
   while(y<ey||(y===ey&&m<=em)){out.push(`${y}-${String(m).padStart(2,'0')}`);m++;if(m>12){m=1;y++}}return out.reverse()}
 function crQuarters(){return [...new Set(crMonths().map(m=>`${m.slice(0,4)}-Q${Math.ceil(+m.slice(5)/3)}`))]}
@@ -58,7 +58,7 @@ async function crPdf(){if(!CR.data||CR.pdfBusy)return;CR.pdfBusy=true;CR.pdfT0=D
 function crPrintUrl(){const q=CR.mode==='type'?new URLSearchParams({...crPer(),mode:'type',type:CR.type,map:CR.map,...(CR.attach==='none'?{}:{attach:CR.attach})}):new URLSearchParams({...crReq(),map:CR.map});return '/creport.html?'+q}
 function renderCReport(){
   if(!CR.status&&!CR.loading&&!CR.error){crInit();return}
-  const ms=crMonths(),qs=crQuarters(),types=Object.fromEntries(Object.entries(CR.data?.types||{K1:'K1 预付款充值客户',K2:'K2 月结客户',CK:'CK 窗口客户',OT:'其他直营客户',SM:'业务员',A:'承包区',XS:'其他下级网点',NO:'无对象'}).filter(([k])=>k!=='DW'));
+  const ms=crMonths(),qs=crQuarters(),types=Object.fromEntries(Object.entries(CR.data?.types||{K1:'K1 预付款充值客户',K2:'K2 月结客户',CK:'CK 窗口客户',OT:'其他直营客户',SM:'业务员',A:'承包区',XS:'其他下级网点',NO:'无对象'}).filter(([k])=>k!=='DW'&&k!=='ZL'));
   const isType=CR.mode==='type',has=isType?CR.tdata:CR.data;
   const per=CR.kind==='month'?`<select id="crMonth" class="btn" aria-label="月份">${ms.map(m=>opt(m,m===CR.month,m.replace('-',' 年 ')+' 月')).join('')}</select>`
     :CR.kind==='quarter'?`<select id="crQuarter" class="btn" aria-label="季度">${qs.map(q=>opt(q,q===CR.quarter,q.replace('-Q',' 年第 ')+' 季度')).join('')}</select>`

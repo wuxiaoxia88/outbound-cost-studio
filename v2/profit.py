@@ -20,9 +20,13 @@ from v2 import dewu
 
 SHIP_RECHECK_DAYS = 45      # 出港库版本变化时，只重算最近 45 天（出港复核与巡检窗口内）
 WEIGHT_CAP = 30             # 0.1kg 格子上限，超过归入 30.1
-CUBE_SCHEMA = 5             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；4 = 无账单件中转再减出车费；5 = 得物件按结算标准；变化时全部重算
-SCOPES = {'all': None, 'nodirect': "coalesce(biz,'') NOT IN ('集团直链件','散件直链件')", 'own': "biz='本网点的件'"}   # 件范围
-MEASURES = ('n', 'm', 'inc', 'base', 'otr', 'odp', 'owf', 'bb', 'zc', 'zf', 'pol', 'bfp', 'tfp', 'hq', 'wt')
+CUBE_SCHEMA = 6             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；4 = 无账单件中转再减出车费；5 = 得物件按结算标准；
+                            # 6 = 直链件、得物件按直链结算同步的逐票网点金额（转下级网点的扣除），nx/zli/zlt/zle；变化时全部重算
+SCOPES = {'all': None, 'nodirect': "coalesce(biz,'') NOT IN ('集团直链件','散件直链件')", 'own': "biz='本网点的件'"}   # 件范围（利润页默认 all，v3.24.0 起直链件按结算金额计入）
+MEASURES = ('n', 'm', 'inc', 'base', 'otr', 'odp', 'owf', 'bb', 'zc', 'zf', 'pol', 'bfp', 'tfp', 'hq', 'wt', 'nx', 'zli', 'zlt', 'zle')
+DIRECT = ('集团直链件', '散件直链件')      # 直链件：线下操作成本里标了「直链件不计」的项目（取件外包）不算
+ZL_UNMATCHED = '未查到结算（估算）'
+OP_SUM = 'sum(n*coalesce(o.rate,0)-coalesce(nx,0)*coalesce(o.sk,0))'   # 线下操作成本（直链件扣掉免计项目）
 _lock = threading.Lock()
 _params_lock = threading.Lock()
 _job = {'state': 'idle'}
@@ -52,12 +56,27 @@ def detail_files(wh):
 def dewu_rates(wh): return dewu.rates(home(wh)/'dewu_rates.json')
 
 
+def zl_stamp(wh):
+    """直链结算同步的指纹：{揽收日: 指纹}；件类型平均单价变化时所有日期都变。"""
+    try: d = json.loads((home(wh)/'zl'/'stamp.json').read_text())
+    except (OSError, ValueError): return {}, None, {}
+    a = d.get('avgStamp') or ''
+    return {k: v+a for k, v in (d.get('days') or {}).items()}, a, d.get('avg') or {}
+
+
+def _zl_rel(wh, name, cols):
+    """直链结算导出表；还没同步过时给一张同结构的空表。cols = [(列名, 类型)]。"""
+    f = home(wh)/'zl'/f'{name}.parquet'
+    if f.exists(): return f"(SELECT {', '.join(c for c, _ in cols)} FROM read_parquet({sql_str(f)}))"
+    return '(SELECT ' + ', '.join(f'NULL::{t} AS {c}' for c, t in cols) + ' WHERE false)'
+
+
 def stale_days(wh, version, today=None):
     """需要重算的揽收日：明细文件新增或变化、结构版本或得物结算标准变化；出港库版本变化时最近 45 天。"""
-    today = today or dt.date.today(); state = _state(wh); out = []; ds = dewu.stamp(dewu_rates(wh))
+    today = today or dt.date.today(); state = _state(wh); out = []; ds = dewu.stamp(dewu_rates(wh)); zs, za, _ = zl_stamp(wh)
     for day, f in detail_files(wh).items():
         s = state.get(day); mtime = f.stat().st_mtime
-        if not s or s.get('mtime') != mtime or s.get('schema') != CUBE_SCHEMA or s.get('dewu') != ds: out.append(day)
+        if not s or s.get('mtime') != mtime or s.get('schema') != CUBE_SCHEMA or s.get('dewu') != ds or s.get('zl') != zs.get(day, za): out.append(day)
         elif s.get('version') != version and dt.date.fromisoformat(day) >= today-dt.timedelta(days=SHIP_RECHECK_DAYS): out.append(day)
     return out
 
@@ -66,25 +85,39 @@ def build_day(c, wh, day, src):
     """单日立方体：盈亏明细左连出港账单（同运单多行按补收合计），写 cube/day.parquet。"""
     target = home(wh)/'cube'/f'{day}.parquet'; target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name+'.tmp')
-    dr = dewu_rates(wh); D = f"biz='{dewu.BIZ}'"
+    dr = dewu_rates(wh); D = f"biz='{dewu.BIZ}'"; ZL = f"biz IN {DIRECT}"
     z = lambda e: f"CASE WHEN {D} THEN 0 ELSE {e} END"          # 得物件：线上成本记 0
     out_car = 'coalesce(zcOutcarFee,0)' if 'zcOutcarFee' in {r[0] for r in c.execute(f"DESCRIBE SELECT * FROM read_parquet({sql_str(src)})").fetchall()} else '0'
+    _, _, avg = zl_stamp(wh)
+    zs = _zl_rel(wh, 'settle', [('billCode', 'VARCHAR'), ('proj', 'VARCHAR'), ('amt', 'DOUBLE'), ('own', 'BOOLEAN'), ('est', 'BOOLEAN')])
+    zc = _zl_rel(wh, 'cost', [('billCode', 'VARCHAR'), ('amt', 'DOUBLE')])
+    favg = lambda b: float(avg.get(b) or 0)
+    # 直链 / 得物网点金额：对总结算明细 → 成本直链账单 → 件类型平均（得物用结算标准）；下级网点揽的件金额转给下级网点
+    zamt = (f"CASE WHEN zs.billCode IS NOT NULL THEN zs.amt WHEN zc.billCode IS NOT NULL THEN zc.amt WHEN {D} THEN dw "
+            f"WHEN biz='集团直链件' THEN {favg('集团直链件')} ELSE {favg('散件直链件')} END")
+    zown = "coalesce(zs.own, zc.billCode IS NOT NULL OR coalesce(accountUserTypeStr,'')<>'下级网点')"
+    zest = f"CASE WHEN zs.billCode IS NOT NULL THEN zs.est WHEN zc.billCode IS NOT NULL THEN false ELSE {ZL} END"
     c.execute(f"""COPY (
       WITH p AS (SELECT * FROM read_parquet({sql_str(src)})),
       s AS (SELECT waybill, sum(transit) tr, sum(dispatch) dp, sum(waybill_fee) wf, max(weight) FILTER (WHERE state=1) w
             FROM ship WHERE state IN (1,2) AND waybill IN (SELECT billCode FROM p) GROUP BY waybill),
       j0 AS (SELECT p.*, s.waybill IS NOT NULL AS matched, coalesce(s.tr,0) tr, coalesce(s.dp,0) dp, coalesce(s.wf,0) wf,
                    coalesce(s.w, p.settleWeight, 0) AS w, coalesce(p.businessType,'') AS biz FROM p LEFT JOIN s ON s.waybill=p.billCode),
-      j AS (SELECT j0.*, {dewu.amount_sql('j0.w')} AS dw FROM j0 {dewu.join_sql(dr, dewu.short_sql('j0.provinceName'))})
+      j1 AS (SELECT j0.*, {dewu.amount_sql('j0.w')} AS dw FROM j0 {dewu.join_sql(dr, dewu.short_sql('j0.provinceName'))}),
+      j AS (SELECT j1.*, ({D} OR {ZL}) AS zk, {zamt} AS za, {zown} AS zo, {zest} AS ze,
+                   CASE WHEN NOT {ZL} THEN '' WHEN zs.billCode IS NOT NULL THEN coalesce(zs.proj,'') WHEN zc.billCode IS NOT NULL THEN '成本直链' ELSE '{ZL_UNMATCHED}' END AS zp
+            FROM j1 LEFT JOIN {zs} zs ON zs.billCode=j1.billCode LEFT JOIN {zc} zc ON zc.billCode=j1.billCode)
       SELECT billDate AS day, coalesce(accountUserTypeStr,'') AS t, coalesce(accountUserName,'') AS l1, coalesce(mainCustomerName,'') AS l2,
-             coalesce(NULLIF(wayBillName,''), wayBillCode, '') AS l3, coalesce(provinceName,'') AS prov, biz,
+             coalesce(NULLIF(wayBillName,''), wayBillCode, '') AS l3, coalesce(provinceName,'') AS prov, biz, zp,
              CAST(CASE WHEN w<=0 THEN 0 WHEN w>{WEIGHT_CAP} THEN {WEIGHT_CAP}+0.1 ELSE ceil(w*10)/10 END AS DECIMAL(6,1)) AS wcell,
              count(*) AS n, count(*) FILTER (WHERE matched) AS m,
-             sum(CASE WHEN {D} THEN dw ELSE totalIncome-coalesce(valueAddedFeeIncome,0) END) AS inc,
+             sum(CASE WHEN zk THEN CASE WHEN zo THEN za ELSE 0 END ELSE totalIncome-coalesce(valueAddedFeeIncome,0) END) AS inc,
              sum({z(f"CASE WHEN matched THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)-{out_car}+coalesce(deliveryFeeCost,0) END")}) AS base,   -- 出港中转 = 总部中转 − 包月费 − 出车费
              sum({z('CASE WHEN matched THEN tr END')}) AS otr, sum({z('CASE WHEN matched THEN dp END')}) AS odp, sum({z('CASE WHEN matched THEN wf END')}) AS owf,
              sum({z('buyBillFeeCost')}) AS bb, sum({z('zcByFee')}) AS zc, sum({z('zcByFeeFlow')}) AS zf, sum({z('policyFee')}) AS pol,
-             sum({z('billFineFeePolicy')}) AS bfp, sum({z('transitFeePolicy')}) AS tfp, sum(totalCost-coalesce(valueAddedFeeCost,0)) AS hq, sum(w) AS wt
+             sum({z('billFineFeePolicy')}) AS bfp, sum({z('transitFeePolicy')}) AS tfp, sum(totalCost-coalesce(valueAddedFeeCost,0)) AS hq, sum(w) AS wt,
+             count(*) FILTER (WHERE {ZL}) AS nx, sum(CASE WHEN zk THEN za END) AS zli, sum(CASE WHEN zk AND NOT zo THEN za END) AS zlt,
+             count(*) FILTER (WHERE zk AND ze) AS zle
       FROM j GROUP BY ALL) TO {sql_str(tmp)} (FORMAT PARQUET, COMPRESSION ZSTD)""")
     os.replace(tmp, target)
 
@@ -96,7 +129,7 @@ def refresh(wh, days=None, today=None):
         with wh.activity():
             c = wh.cursor()
             try:
-                version = wh.version(c); files = detail_files(wh)
+                version = wh.version(c); files = detail_files(wh); zs, za, _ = zl_stamp(wh)
                 todo = days if days is not None else stale_days(wh, version, today)
                 state = _state(wh); t = time.monotonic()
                 _job.update(state='running', total=len(todo), done=0, started=dt.datetime.now().isoformat(timespec='seconds'))
@@ -105,7 +138,7 @@ def refresh(wh, days=None, today=None):
                     if not f: continue
                     mtime = f.stat().st_mtime
                     build_day(c, wh, day, f)
-                    state[day] = {'mtime': mtime, 'version': version, 'schema': CUBE_SCHEMA, 'dewu': dewu.stamp(dewu_rates(wh))}
+                    state[day] = {'mtime': mtime, 'version': version, 'schema': CUBE_SCHEMA, 'dewu': dewu.stamp(dewu_rates(wh)), 'zl': zs.get(day, za)}
                     _save_state(wh, state); _job['done'] += 1
                 for day in set(state)-set(files):          # 明细被删除的日期
                     (home(wh)/'cube'/f'{day}.parquet').unlink(missing_ok=True); state.pop(day)
@@ -229,9 +262,15 @@ def _params_path(wh): return home(wh)/'params.json'
 def params(wh):
     try: p = json.loads(_params_path(wh).read_text())
     except (OSError, ValueError): p = {}
-    items = [{**i, 'kind': i.get('kind') or 'pub'} for i in p.get('items') or []]
+    items = [{**i, 'kind': i.get('kind') or 'pub', 'skipDirect': _skip_default(i)} for i in p.get('items') or []]
     if not p.get('opInit') and not any(i['kind'] == 'op' for i in items): items = [dict(DEFAULT_OP)] + items   # 未保存过时默认 0.3 元/票
     return {'items': items, 'version': int(p.get('version') or 0), 'updated': p.get('updated')}
+
+
+def _skip_default(i):
+    """「直链件不计」：直链件的业务员部分由总部直付，网点不付取件外包。旧参数没有这个字段时，名称含「取件」的线下操作项目默认勾选。"""
+    if 'skipDirect' in i: return i['skipDirect'] is True
+    return (i.get('kind') or 'pub') == 'op' and '取件' in str(i.get('name') or '')
 
 
 def _month(v, label):
@@ -247,7 +286,7 @@ def validate_items(items):
     for x in items:
         i = {'id': str(x.get('id') or '').strip(), 'name': str(x.get('name') or '').strip()[:40], 'mode': x.get('mode'),
              'kind': x.get('kind') or 'pub', 'enabled': x.get('enabled', True) is not False, 'start': _month(x.get('start'), '开始月份'), 'end': _month(x.get('end'), '结束月份'),
-             'note': str(x.get('note') or '').strip()[:100]}
+             'note': str(x.get('note') or '').strip()[:100], 'skipDirect': _skip_default(x)}
         try: i['amount'] = float(x.get('amount'))
         except (TypeError, ValueError): raise ValueError(f'「{i["name"] or "未命名"}」金额须为数字')
         if not i['id'] or i['id'] in ids: raise ValueError('公共成本项目标识为空或重复')
@@ -289,15 +328,17 @@ def pub_rates(c, cube, items, a, b, kind='pub'):
         n, days = got.get(ym, (0, 0)); y, m = map(int, ym.split('-'))
         ticket = sum(i['amount'] for i in items if i['mode'] == 'ticket' and _active(i, ym))
         fixed = sum(i['amount'] for i in items if i['mode'] == 'month' and _active(i, ym))
-        out[ym] = {'ticket': ticket, 'fixed': fixed, 'n': n, 'days': days,
+        skip = sum(i['amount'] for i in items if i['mode'] == 'ticket' and i.get('skipDirect') and _active(i, ym))
+        out[ym] = {'ticket': ticket, 'fixed': fixed, 'n': n, 'days': days, 'skip': skip,
                    'rate': ticket + (fixed*days/calendar.monthrange(y, m)[1]/n if n else 0)}
     return out
 
 
 def _pub_join(rates, alias='r'):
-    """把每月费率做成可连接的 VALUES 表；无参数时费率为 0。"""
-    if not rates: return f"(SELECT NULL::VARCHAR ym, 0::DOUBLE rate) {alias} ON false", []
-    return "(VALUES " + ','.join(['(?::VARCHAR,?::DOUBLE)']*len(rates)) + f") {alias}(ym, rate) ON {alias}.ym=strftime(day,'%Y-%m')", [v for ym, x in rates.items() for v in (ym, x['rate'])]
+    """把每月费率做成可连接的 VALUES 表（rate 每票、skip 直链件免计的每票）；无参数时费率为 0。"""
+    if not rates: return f"(SELECT NULL::VARCHAR ym, 0::DOUBLE rate, 0::DOUBLE sk) {alias} ON false", []
+    return ("(VALUES " + ','.join(['(?::VARCHAR,?::DOUBLE,?::DOUBLE)']*len(rates)) + f") {alias}(ym, rate, sk) ON {alias}.ym=strftime(day,'%Y-%m')",
+            [v for ym, x in rates.items() for v in (ym, x['rate'], x.get('skip') or 0)])
 
 
 def _joins(c, cube, wh, a, b):
@@ -311,7 +352,9 @@ def _joins(c, cube, wh, a, b):
 def _cube(wh):
     files = sorted((home(wh)/'cube').glob('*.parquet'))
     if not files: raise ValueError('尚无盈亏数据，请先同步盈亏明细')
-    return 'read_parquet([' + ','.join(sql_str(f) for f in files) + '], union_by_name=true)'   # 结构升级重算期间新旧文件并存
+    # 结构升级重算期间新旧文件并存；旧文件没有的列（v6 直链列）补空
+    return ('(SELECT * FROM read_parquet([' + ','.join(sql_str(f) for f in files) + '], union_by_name=true) UNION ALL BY NAME '
+            'SELECT NULL::BIGINT nx, NULL::DOUBLE zli, NULL::DOUBLE zlt, NULL::BIGINT zle, NULL::VARCHAR zp WHERE false)')
 
 
 def _range(req):
@@ -326,7 +369,7 @@ def _scope(req):
     return [SCOPES[k]] if SCOPES[k] else []
 
 
-def _sums(): return ', '.join(f'sum({k})::DOUBLE AS {k}' for k in MEASURES) + ', sum(n*coalesce(r.rate,0))::DOUBLE AS pub, sum(n*coalesce(o.rate,0))::DOUBLE AS op'
+def _sums(): return ', '.join(f'sum({k})::DOUBLE AS {k}' for k in MEASURES) + f', sum(n*coalesce(r.rate,0))::DOUBLE AS pub, {OP_SUM}::DOUBLE AS op'
 
 
 def status(wh):
@@ -337,8 +380,11 @@ def status(wh):
     days = sorted(files)
     with wh.snapshot() as (c, version):
         stale = len(stale_days(wh, version))
+    zl = None
+    try: zl = json.loads((home(wh)/'zl'/'latest.json').read_text())
+    except (OSError, ValueError): pass
     return {'from': days[0] if days else None, 'to': days[-1] if days else None, 'days': len(days), 'built': len(state),
-            'stale': stale, 'job': dict(_job), 'sync': latest}
+            'stale': stale, 'job': dict(_job), 'sync': latest, 'zl': zl}
 
 
 def customers(wh, req):

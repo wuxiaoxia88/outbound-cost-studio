@@ -248,6 +248,11 @@ def run(args, today=None, platform=None):
                     journal.save(day, {**journal.get(day), **r})   # 保留上次成功的 fetchedAt，月初补拉会再试
                 lines.append(describe(day, r)); print(lines[-1], flush=True)
             summary = '盈亏同步 '+'；'.join(lines)+(f'；超出时间预算，{deferred} 天下轮继续' if deferred else '')+f'；用时 {round((time.monotonic()-began)/60)} 分钟'
+            if getattr(args, 'zl', False) and not start:     # 直链结算同步（失败不影响盈亏同步结果，写进摘要）
+                from scripts import zl_sync
+                try: summary += '；'+zl_sync.sync(home/'zl', today)
+                except Exception as ex: summary += '；直链结算同步失败：'+(str(ex) if isinstance(ex, SyncError) else type(ex).__name__)
+                print(summary.rsplit('；', 1)[-1], flush=True)
             journal.finish(rid, 'failed' if failed else 'done', summary)
             notify_cost(getattr(args, 'cost_url', None))
             print(summary)
@@ -388,6 +393,7 @@ def main():
     sub = p.add_subparsers(dest='command', required=True)
     go = sub.add_parser('run'); go.add_argument('--from', dest='start'); go.add_argument('--to', dest='end')
     go.add_argument('--budget', type=int, default=50, help='超过多少分钟不再开始新日期；0 不限')
+    go.add_argument('--no-zl', dest='zl', action='store_false', help='不同步直链结算（scripts/zl_sync.py）')
     rep = sub.add_parser('report'); rep.add_argument('--month', required=True, help='YYYY-MM')
     cus = sub.add_parser('customers', help='逐结算对象与平台「结算对象毛利」核对'); cus.add_argument('--month', required=True, help='YYYY-MM')
     st = sub.add_parser('status'); st.add_argument('--days', type=int, default=10)
