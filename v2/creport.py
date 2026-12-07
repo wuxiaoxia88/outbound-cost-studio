@@ -13,13 +13,17 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+import uuid
 from urllib.parse import urlencode
 
 from v2 import profit
 
 TYPES = {'K1': 'K1 预付款充值客户（先充值买单号）', 'K2': 'K2 月结客户（不买单号，网点垫资）', 'CK': 'CK 窗口客户',
-         'OT': '其他直营客户', 'SM': '业务员', 'A': '承包区', 'XS': '其他下级网点', 'NO': '无对象'}
+         'OT': '其他直营客户', 'SM': '业务员', 'A': '承包区', 'XS': '其他下级网点', 'NO': '无对象', 'DW': '直联分润件（得物）'}
+TYPE_ORDER = ['K1', 'K2', 'CK', 'OT', 'SM', 'DW', 'A', 'XS']           # 类型汇总报告可选的类型（另有 ALL = 全网点）
+DEWU = '非关系网点的件'
 AREAS = ['瑞安二部薰衣草', '瑞安二部马屿']          # 承包区（2026-12-06 用户确认只有这两个）
 CHROME = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium']
 SCOPE = "coalesce(biz,'') NOT IN ('集团直链件','散件直链件')"
@@ -43,7 +47,7 @@ def save_type(wh, req):
     conf = type_conf(wh); name = str(req.get('l1') or '').strip()
     if name:
         t = req.get('type') or ''
-        if t and t not in TYPES: raise ValueError('客户类型无效')
+        if t and (t not in TYPES or t == 'DW'): raise ValueError('客户类型无效')
         if t: conf['overrides'][name] = t
         else: conf['overrides'].pop(name, None)
     if isinstance(req.get('areas'), list): conf['areas'] = [str(a).strip() for a in req['areas'] if str(a).strip()][:50]
@@ -148,6 +152,13 @@ def period(req):
 
 
 def report(wh, req):
+    if req.get('job'): batch_progress(req['job'], done=False)
+    try: return _report(wh, req)
+    finally:
+        if req.get('job'): batch_progress(req['job'], done=True)
+
+
+def _report(wh, req):
     name = str(req.get('l1') or '').strip()
     if not name: raise ValueError('请选择客户')
     p = period(req); a, b, pa, pb = p['from'], p['to'], p['prevFrom'], p['prevTo']
@@ -200,6 +211,49 @@ def report(wh, req):
     return out
 
 
+def type_report(wh, req):
+    """类型汇总报告：本期和上一期，每个客户 × 省 × 0.1kg（5kg 以上并一格）。得物件（非关系网点的件）单独成「直联分润件（得物）」；
+    曾用名并到现名。type = ALL 时返回全部类型。"""
+    tp = str(req.get('type') or 'ALL')
+    if tp != 'ALL' and tp not in TYPE_ORDER: raise ValueError('类型无效')
+    p = period(req); a, b, pa, pb = p['from'], p['to'], p['prevFrom'], p['prevTo']
+    conf = type_conf(wh); alias = {old: new for new, olds in conf['aliases'].items() for old in olds}
+    with wh.activity():
+        c = wh.cursor()
+        try:
+            cube = profit._cube(wh); join, jargs, _, _ = profit._joins(c, cube, wh, pa, b)
+            rows = c.execute(f"""SELECT day>=? AS cur, t, l1, biz={profit.sql_str(DEWU)} AS dw, prov, least(CAST(wcell AS DOUBLE), 5.1) w, sum(n)::DOUBLE n, sum(inc)::DOUBLE inc,
+                   sum(base+bb+zc+pol)::DOUBLE online, sum(n*coalesce(o.rate,0))::DOUBLE op, sum(n*coalesce(r.rate,0))::DOUBLE pub, sum(wt)::DOUBLE wt
+                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND {SCOPE} AND l1 NOT IN ('', '-') GROUP BY ALL""", [a]+jargs+[pa, b]).fetchall()
+            daily = c.execute(f"""SELECT day, t, l1, biz={profit.sql_str(DEWU)} dw, sum(n)::DOUBLE, sum(inc)::DOUBLE, sum(base+bb+zc+pol)::DOUBLE+sum(n*coalesce(o.rate,0))::DOUBLE+sum(n*coalesce(r.rate,0))::DOUBLE
+                   FROM {cube} LEFT JOIN {join} WHERE day BETWEEN ? AND ? AND {SCOPE} AND l1 NOT IN ('', '-') GROUP BY ALL""", jargs+[a, b]).fetchall()
+            present = c.execute(f"SELECT count(DISTINCT day) FILTER (WHERE day>=?), count(DISTINCT day) FILTER (WHERE day<?) FROM {cube} WHERE day BETWEEN ? AND ?", [a, a, pa, b]).fetchone()
+        finally: c.close()
+    cache = {}
+    def kind(l1, t, dw):
+        if dw: return 'DW'
+        k = (l1, t)
+        if k not in cache: cache[k] = classify(l1, t, conf)[0]
+        return cache[k]
+    out_rows, members, dmap = [], {}, {}
+    for cur, t, l1, dw, prov, w, n, inc, online, op, pub, wt in rows:
+        name = alias.get(l1, l1); k = kind(name, t, dw)
+        if k == 'NO' or (tp != 'ALL' and k != tp): continue
+        out_rows.append([1 if cur else 0, name, k, prov, w, n, inc, online, op, pub, wt])
+        if cur: members[(name, k)] = members.get((name, k), 0) + n
+    for d, t, l1, dw, n, inc, cost in daily:
+        name = alias.get(l1, l1); k = kind(name, t, dw)
+        if k == 'NO' or (tp != 'ALL' and k != tp): continue
+        x = dmap.setdefault(str(d), [0, 0, 0]); x[0] += n; x[1] += inc; x[2] += cost
+    if not out_rows: raise ValueError(f'{p["label"]}没有{TYPES.get(tp, "全网点")}的票')
+    return {'type': tp, 'typeLabel': '全网点（直营、业务员、下级网点、得物直联分润件）' if tp == 'ALL' else TYPES[tp], 'types': {k: TYPES[k] for k in TYPE_ORDER},
+            'period': {k: str(v) for k, v in p.items()}, 'days': present[0] or 0, 'prevDays': present[1] or 0,
+            'cols': ['cur', 'l1', 'type', 'prov', 'w', 'n', 'inc', 'online', 'op', 'pub', 'wt'], 'rows': out_rows,
+            'daily': sorted([[d, *v] for d, v in dmap.items()]),
+            'members': sorted([{'l1': l, 'type': k, 'n': n} for (l, k), n in members.items()], key=lambda x: -x['n']),
+            'items': [x for x in profit.params(wh)['items'] if x.get('enabled')]}
+
+
 def _chrome():
     for p in [os.environ.get('COST_CHROME')] + CHROME:
         if p and os.path.exists(p): return p
@@ -239,11 +293,64 @@ def warm(wh=None, port=None, delay=5):
         except Exception: pass
 
 
+JOBS = {}
+_jobs_lock = threading.Lock()
+
+
+def _print(url, out, timeout):
+    exe = _chrome()
+    if not exe: raise ValueError('服务器上没有找到 Chrome，请用「打印」由浏览器另存为 PDF')
+    d = os.path.dirname(out)
+    try: subprocess.run([exe, '--headless=new', '--disable-gpu', '--no-first-run', '--no-pdf-header-footer', f'--user-data-dir={d}/prof',
+                         f'--virtual-time-budget={timeout*1000}', f'--print-to-pdf={out}', url], capture_output=True, timeout=timeout+60, check=False)
+    except subprocess.TimeoutExpired: raise ValueError('生成 PDF 超时，请稍后再试或用「打印」')
+    if not os.path.exists(out) or os.path.getsize(out) < 1000: raise ValueError('生成 PDF 失败，请用「打印」由浏览器另存为 PDF')
+
+
+def batch_start(req, port):
+    """类型汇总报告（可附单客户报告）合并成一份 PDF，后台生成。返回任务号；进度由打印页逐个读取单客户报告时回报。"""
+    if not _chrome(): raise ValueError('服务器上没有找到 Chrome，请用「打印」由浏览器另存为 PDF')
+    with _jobs_lock:
+        if any(j['state'] == 'running' for j in JOBS.values()): raise ValueError('已有一份 PDF 正在生成，请稍后')
+        for k in [k for k, j in JOBS.items() if time.time()-j['t'] > 3600]:
+            JOBS.pop(k)['dir'].cleanup()
+        jid = uuid.uuid4().hex[:12]; d = tempfile.TemporaryDirectory()
+        JOBS[jid] = {'state': 'running', 'done': 0, 'total': None, 'error': None, 't': time.time(), 'dir': d, 'file': os.path.join(d.name, 'r.pdf')}
+    q = {k: str(req[k]) for k in ('type', 'kind', 'month', 'quarter', 'from', 'to', 'map', 'attach') if req.get(k)}
+    url = f'http://127.0.0.1:{port}/creport.html?' + urlencode({**q, 'mode': 'type', 'print': '1', 'job': jid})
+    def run():
+        j = JOBS[jid]
+        try: _print(url, j['file'], 900); j['state'] = 'done'
+        except Exception as ex: j.update(state='error', error=str(ex))
+    threading.Thread(target=run, daemon=True).start()
+    return {'job': jid}
+
+
+def batch_status(req):
+    j = JOBS.get(str(req.get('job') or ''))
+    if not j: raise ValueError('任务不存在或已过期')
+    return {k: j[k] for k in ('state', 'done', 'total', 'error')}
+
+
+def batch_progress(job, total=None, done=False):
+    """打印页回报：total = 要附的单客户报告数；每读完一个 done+1。"""
+    j = JOBS.get(str(job or ''))
+    if not j: return
+    if total is not None: j['total'] = int(total)
+    if done: j['done'] += 1
+
+
+def batch_file(req):
+    j = JOBS.get(str(req.get('job') or ''))
+    if not j or j['state'] != 'done': raise ValueError('PDF 还没有生成好')
+    return open(j['file'], 'rb').read()
+
+
 def pdf(req, port):
     """用无头 Chrome 打印 /creport.html，返回 PDF 字节。"""
     exe = _chrome()
     if not exe: raise ValueError('服务器上没有找到 Chrome，请用「打印」由浏览器另存为 PDF')
-    q = {k: str(req[k]) for k in ('l1', 'kind', 'month', 'quarter', 'from', 'to', 'map') if req.get(k)}
+    q = {k: str(req[k]) for k in ('l1', 'kind', 'month', 'quarter', 'from', 'to', 'map', 'mode', 'type') if req.get(k)}
     url = f'http://127.0.0.1:{port}/creport.html?' + urlencode({**q, 'print': '1'})
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, 'r.pdf')

@@ -97,4 +97,33 @@ class Reprice(unittest.TestCase):
             creport.save_type(wh, {'l1': '甲', 'aliases': []}); self.assertEqual(creport.type_conf(wh)['aliases'], {})
             with self.assertRaises(ValueError): creport.reprice_data(wh, {'l1': '甲', 'month': '2026/11'})
 
+
+class TypeReport(unittest.TestCase):
+    def test_type_report_split_dewu_and_aliases(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); wh = FakeWarehouse(root); write_cube(root)
+            r = creport.type_report(wh, {'type': 'ALL', 'kind': 'month', 'month': '2026-11'})
+            I = {k: i for i, k in enumerate(r['cols'])}
+            types = {(x[I['l1']], x[I['type']]) for x in r['rows']}
+            self.assertIn(('丙', 'DW'), types); self.assertIn(('甲', 'OT'), types)        # 非关系网点的件单独成「直联分润件（得物）」
+            self.assertEqual(len(r['daily']), 30); self.assertEqual(r['days'], 30)
+            dw = creport.type_report(wh, {'type': 'DW', 'kind': 'month', 'month': '2026-11'})
+            self.assertEqual({x[1] for x in dw['rows']}, {'丙'})
+            creport.save_type(wh, {'l1': '甲', 'aliases': ['乙']})
+            r = creport.type_report(wh, {'type': 'OT', 'kind': 'month', 'month': '2026-11'})
+            self.assertEqual([m['l1'] for m in r['members']], ['甲'])                    # 曾用名并到现名
+            self.assertEqual(r['members'][0]['n'], 400*30+400*24+100*6)
+            with self.assertRaises(ValueError): creport.type_report(wh, {'type': 'XX', 'kind': 'month', 'month': '2026-11'})
+            with self.assertRaises(ValueError): creport.type_report(wh, {'type': 'K2', 'kind': 'month', 'month': '2026-11'})   # 没有这类客户
+            with self.assertRaises(ValueError): creport.save_type(wh, {'l1': '甲', 'type': 'DW'})
+
+    def test_batch_progress(self):
+        creport.JOBS['t1'] = {'state': 'running', 'done': 0, 'total': None, 'error': None, 't': 0, 'dir': None, 'file': ''}
+        creport.batch_progress('t1', total=3); creport.batch_progress('t1', done=True)
+        self.assertEqual(creport.batch_status({'job': 't1'}), {'state': 'running', 'done': 1, 'total': 3, 'error': None})
+        with self.assertRaises(ValueError): creport.batch_file({'job': 't1'})
+        creport.JOBS.pop('t1')
+        with self.assertRaises(ValueError): creport.batch_status({'job': 'nope'})
+
+
 if __name__ == '__main__': unittest.main()

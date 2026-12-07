@@ -16,7 +16,7 @@ main{max-width:1100px;margin:16px auto;padding:0 16px}
 </head>
 <body>
 <div class="bar" id="bar"><b>客户利润分析报告</b><span id="who"></span><button onclick="print()">打印 / 另存为 PDF</button></div>
-<main id="rep"><p class="msg" role="status">正在生成报告…</p></main>
+<main id="rep"><p class="msg" role="status" id="prog">正在生成报告…</p></main>
 <script src="/v34-reprice.js"></script>
 <script src="/v34-creport.js"></script>
 <script>
@@ -25,13 +25,27 @@ main{max-width:1100px;margin:16px auto;padding:0 16px}
   if(q.print)document.getElementById('bar').remove();
   try{
     const {token}=await fetch('/api/bootstrap').then(r=>r.json());
-    const req={l1:q.l1,kind:q.kind||'month',month:q.month,quarter:q.quarter,from:q.from,to:q.to};
-    const res=await fetch('/api/v2/creport/report',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':token},body:JSON.stringify(req)});
-    const d=await res.json();if(!res.ok||d.error)throw Error(d.error||'生成失败');
+    const post=async(route,body)=>{const res=await fetch('/api/v2/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':token},body:JSON.stringify(body)});const d=await res.json();if(!res.ok||d.error)throw Error(d.error||'生成失败');return d};
+    const per={kind:q.kind||'month',month:q.month,quarter:q.quarter,from:q.from,to:q.to};
     if(q.map==='geo')await new Promise((ok,no)=>{const s=document.createElement('script');s.src='/v34-chinamap.js';s.onload=ok;s.onerror=()=>no(Error('地图数据读取失败'));document.head.append(s)});
-    CReport.ensureCss();rep.innerHTML=CReport.html(d,{map:q.map});CReport.bindTips(rep);
-    const who=`${d.name} · ${d.period.label}`;document.title=`客户利润分析报告-${d.name}-${d.period.label}`;if(document.getElementById('who'))document.getElementById('who').textContent=who;
-    document.getElementById('pageStyle').textContent=`@page{size:A4;margin:14mm 10mm 12mm;@top-left{content:"瑞安二部 · 客户利润分析报告";font-size:9px;color:#7a8296}@top-right{content:${JSON.stringify(who)};font-size:9px;color:#7a8296}@bottom-center{content:"第 " counter(page) " 页 / 共 " counter(pages) " 页";font-size:9px;color:#7a8296}}`;
+    CReport.ensureCss();
+    const page=(name,who)=>`@page ${name}{@top-right{content:${JSON.stringify(who)};font-size:9px;color:#7a8296}}`;
+    let rules=[],who;
+    if(q.mode==='type'){
+      const d=await post('creport/typereport',{...per,type:q.type||'ALL'});who=`${d.typeLabel.replace(/（.*$/,'')} · ${d.period.label}`;
+      let h=`<div style="page:main">${CReport.typeHtml(d,{map:q.map})}</div>`;rules.push(page('main',who));
+      const list=q.attach?CReport.attachList(d,q.attach):[];
+      if(q.job)await post('creport/jobtotal',{job:q.job,total:list.length});
+      for(const [i,l1] of list.entries()){if(document.getElementById('prog'))document.getElementById('prog').textContent=`正在读取第 ${i+1} / ${list.length} 个客户…`;
+        try{const r=await post('creport/report',{...per,l1,job:q.job});h+=`<div class="att" style="page:c${i}">${CReport.html(r,{map:q.map})}</div>`;rules.push(page('c'+i,`${r.name} · ${r.period.label}`))}
+        catch(e){h+=`<div class="att" style="page:c${i}"><p class="msg">${l1}：${String(e.message).replace(/[<>&]/g,'')}</p></div>`}}
+      rep.innerHTML=h;document.title=`客户利润分析报告-${d.typeLabel.replace(/（.*$/,'')}-${d.period.label}`;
+    }else{
+      const d=await post('creport/report',{...per,l1:q.l1});who=`${d.name} · ${d.period.label}`;
+      rep.innerHTML=CReport.html(d,{map:q.map});document.title=`客户利润分析报告-${d.name}-${d.period.label}`;
+    }
+    CReport.bindTips(rep);if(document.getElementById('who'))document.getElementById('who').textContent=who;
+    document.getElementById('pageStyle').textContent=`@page{size:A4;margin:14mm 10mm 12mm;@top-left{content:"瑞安二部 · 客户利润分析报告";font-size:9px;color:#7a8296}@top-right{content:${JSON.stringify(who)};font-size:9px;color:#7a8296}@bottom-center{content:"第 " counter(page) " 页 / 共 " counter(pages) " 页";font-size:9px;color:#7a8296}}`+rules.join('');
   }catch(e){rep.innerHTML=`<p class="msg" role="alert">${String(e.message).replace(/[<>&]/g,'')}</p>`}
 })();
 </script>

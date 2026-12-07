@@ -33,3 +33,14 @@ test('客户报告：七、调价空间',()=>{
   const R={...D,reprice:{months:['2026-09','2026-10','2026-11'],days:{'2026-11':30},cells:{'2026-09':[],'2026-10':[['浙江省',0.8,8000,20000,15000,1600,600]],'2026-11':[['浙江省',0.8,9000,22500,17000,1800,700],['四川省',0.8,3000,6900,6800,600,240]]},aliases:[],aliasSuggest:[]}};
   const h=ctx.CReport.html(R,{});assert.match(h,/七、调价空间/);assert.match(h,/推荐方式：平衡/);assert.ok(!h.includes('NaN'));
 });
+test('类型汇总报告：排行、亏损在前的附录顺序、Excel',()=>{
+  const row=(cur,l1,type,prov,w,n,inc,cost)=>[cur,l1,type,prov,w,n,inc*n,(cost-0.29)*n,0.21*n,0.08*n,w*n];
+  const T={type:'K2',typeLabel:'K2 月结客户（不买单号，网点垫资）',types:{K1:'K1',K2:'K2',DW:'直联分润件（得物）'},days:30,prevDays:31,
+    period:{kind:'month',from:'2026-11-01',to:'2026-11-30',label:'2026 年 11 月',prevLabel:'10 月'},cols:['cur','l1','type','prov','w','n','inc','online','op','pub','wt'],
+    rows:[row(1,'K2-甲','K2','浙江省',0.8,9000,2.5,2.2),row(1,'K2-乙','K2','四川省',0.8,4000,2.3,2.7),row(1,'K2-丙','K2','广东省',0.8,100,2.4,2.5),row(0,'K2-甲','K2','浙江省',0.8,8000,2.5,2.3)],
+    daily:[['2026-11-01',400,1000,950]],members:[],items:[]};
+  const h=ctx.CReport.typeHtml(T,{});for(const s of ['K2 月结客户','一、客户排行','二、客户四象限','三、重量段','四、流向','五、流向 × 重量段','六、主要客户','月结：网点每月先垫资'])assert.ok(h.includes(s),s);assert.ok(!h.includes('NaN'));
+  assert.equal(JSON.stringify(ctx.CReport.attachList(T,'all')),JSON.stringify(['K2-乙','K2-丙','K2-甲']));   // 亏损在前（亏得多的先）
+  assert.equal(JSON.stringify(ctx.CReport.attachList(T,'main')),JSON.stringify(['K2-乙','K2-甲']));
+  assert.equal(JSON.stringify(ctx.CReport.typeSheets(T).map(s=>s.name)),JSON.stringify(['客户排行','客户×省份×重量段','省份×重量段','每日']));
+});
