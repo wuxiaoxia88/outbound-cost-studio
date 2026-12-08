@@ -3,8 +3,9 @@
 真实成本 = 出港账单实扣（中转费合计 + 派费合计）+ 面单成本（总部 1.05 = 0.95 + 面单加价 0.1）+ 包月费 + 政策 + 公共成本；
 出港账单的面单加价与总部面单成本里的 0.1 是同一笔（2026-12-04 用户确认），只计一次；owf 仅留作核对。
 无出港账单的件中转、派费用总部口径；增值费代收代付，收入和成本都不计。
-得物品牌直发（件类型「非关系网点的件」）：收入 = 总部结算标准（v2/dewu.py），出港账单先挂的中转派费结算时清零，
-线上成本全部记 0，只剩线下操作（含取件）和公共成本（2026-12-06 用户确认）。
+得物品牌直发（件类型「非关系网点的件」）：收入 = 总部结算金额（直链结算同步，没有的按 v2/dewu.py 结算标准），
+成本和普通件一样（出港中转 + 派费 + 包月费 + 政策返利 + 线下操作 + 公共成本）；总部面单成本为 0 时按出港账单面单 0.1 计
+（2026-12-08 用户与总部财务确认，取代 12-06 的线上成本清零）。
 立方体只存原始合计，包月费模式与公共成本在查询或前端换算。立方体不写主库，避免备份与整理膨胀。
 """
 import calendar
@@ -20,8 +21,9 @@ from v2 import dewu
 
 SHIP_RECHECK_DAYS = 45      # 出港库版本变化时，只重算最近 45 天（出港复核与巡检窗口内）
 WEIGHT_CAP = 30             # 0.1kg 格子上限，超过归入 30.1
-CUBE_SCHEMA = 6             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；4 = 无账单件中转再减出车费；5 = 得物件按结算标准；
-                            # 6 = 直链件、得物件按直链结算同步的逐票网点金额（转下级网点的扣除），nx/zli/zlt/zle；变化时全部重算
+CUBE_SCHEMA = 7             # 立方体结构版本：2 = 增加件类型 biz；3 = 面单加价不再计入 base；4 = 无账单件中转再减出车费；5 = 得物件按结算标准；
+                            # 6 = 直链件、得物件按直链结算同步的逐票网点金额（转下级网点的扣除），nx/zli/zlt/zle；
+                            # 7 = 得物件线上成本按普通件计（面单无总部成本时取出港 0.1）；变化时全部重算
 SCOPES = {'all': None, 'nodirect': "coalesce(biz,'') NOT IN ('集团直链件','散件直链件')", 'own': "biz='本网点的件'"}   # 件范围（利润页默认 all，v3.24.0 起直链件按结算金额计入）
 MEASURES = ('n', 'm', 'inc', 'base', 'otr', 'odp', 'owf', 'bb', 'zc', 'zf', 'pol', 'bfp', 'tfp', 'hq', 'wt', 'nx', 'zli', 'zlt', 'zle')
 DIRECT = ('集团直链件', '散件直链件')      # 直链件：线下操作成本里标了「直链件不计」的项目（取件外包）不算
@@ -86,7 +88,6 @@ def build_day(c, wh, day, src):
     target = home(wh)/'cube'/f'{day}.parquet'; target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name+'.tmp')
     dr = dewu_rates(wh); D = f"biz='{dewu.BIZ}'"; ZL = f"biz IN {DIRECT}"
-    z = lambda e: f"CASE WHEN {D} THEN 0 ELSE {e} END"          # 得物件：线上成本记 0
     out_car = 'coalesce(zcOutcarFee,0)' if 'zcOutcarFee' in {r[0] for r in c.execute(f"DESCRIBE SELECT * FROM read_parquet({sql_str(src)})").fetchall()} else '0'
     _, _, avg = zl_stamp(wh)
     zs = _zl_rel(wh, 'settle', [('billCode', 'VARCHAR'), ('proj', 'VARCHAR'), ('amt', 'DOUBLE'), ('own', 'BOOLEAN'), ('est', 'BOOLEAN')])
@@ -112,10 +113,10 @@ def build_day(c, wh, day, src):
              CAST(CASE WHEN w<=0 THEN 0 WHEN w>{WEIGHT_CAP} THEN {WEIGHT_CAP}+0.1 ELSE ceil(w*10)/10 END AS DECIMAL(6,1)) AS wcell,
              count(*) AS n, count(*) FILTER (WHERE matched) AS m,
              sum(CASE WHEN zk THEN CASE WHEN zo THEN za ELSE 0 END ELSE totalIncome-coalesce(valueAddedFeeIncome,0) END) AS inc,
-             sum({z(f"CASE WHEN matched THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)-{out_car}+coalesce(deliveryFeeCost,0) END")}) AS base,   -- 出港中转 = 总部中转 − 包月费 − 出车费
-             sum({z('CASE WHEN matched THEN tr END')}) AS otr, sum({z('CASE WHEN matched THEN dp END')}) AS odp, sum({z('CASE WHEN matched THEN wf END')}) AS owf,
-             sum({z('buyBillFeeCost')}) AS bb, sum({z('zcByFee')}) AS zc, sum({z('zcByFeeFlow')}) AS zf, sum({z('policyFee')}) AS pol,
-             sum({z('billFineFeePolicy')}) AS bfp, sum({z('transitFeePolicy')}) AS tfp, sum(totalCost-coalesce(valueAddedFeeCost,0)) AS hq, sum(w) AS wt,
+             sum(CASE WHEN matched THEN tr+dp ELSE coalesce(transitFeeCost,0)-coalesce(zcByFee,0)-{out_car}+coalesce(deliveryFeeCost,0) END) AS base,   -- 出港中转 = 总部中转 − 包月费 − 出车费
+             sum(CASE WHEN matched THEN tr END) AS otr, sum(CASE WHEN matched THEN dp END) AS odp, sum(CASE WHEN matched THEN wf END) AS owf,
+             sum(coalesce(buyBillFeeCost,0)+CASE WHEN {D} AND coalesce(buyBillFeeCost,0)=0 THEN wf ELSE 0 END) AS bb, sum(zcByFee) AS zc, sum(zcByFeeFlow) AS zf, sum(policyFee) AS pol,
+             sum(billFineFeePolicy) AS bfp, sum(transitFeePolicy) AS tfp, sum(totalCost-coalesce(valueAddedFeeCost,0)) AS hq, sum(w) AS wt,
              count(*) FILTER (WHERE {ZL}) AS nx, sum(CASE WHEN zk THEN za END) AS zli, sum(CASE WHEN zk AND NOT zo THEN za END) AS zlt,
              count(*) FILTER (WHERE zk AND ze) AS zle
       FROM j GROUP BY ALL) TO {sql_str(tmp)} (FORMAT PARQUET, COMPRESSION ZSTD)""")

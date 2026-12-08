@@ -65,7 +65,8 @@ class Cube(unittest.TestCase):
         got = profit.customers(self.wh, {'from': '2026-10-16', 'to': '2026-10-16'})
         d = {r[3]: dict(zip(got['cols'], r)) for r in got['rows']}['得物']
         self.assertAlmostEqual(d['inc'], 19.47)                       # 新疆 1~2kg 结算标准（出港账单重量 1.3）
-        for k in ('base', 'otr', 'odp', 'bb', 'zc', 'zf', 'pol'): self.assertAlmostEqual(d[k] or 0, 0)   # 出港先挂的中转派费结算时清零
+        self.assertAlmostEqual(d['base'], 3+7); self.assertAlmostEqual(d['otr'], 3); self.assertAlmostEqual(d['odp'], 7)   # 线上成本按普通件计（2026-12-08）
+        self.assertAlmostEqual(d['bb'], 0.1)                          # 有总部面单成本：不再加出港 0.1
         self.assertEqual(d['m'], 1)
         from v2 import dewu
         r = dewu.rates(); self.assertEqual(dewu.amount(r, '广东', 0.8), 1.87); self.assertEqual(dewu.amount(r, '江苏', 1.5), 2.27)
@@ -76,6 +77,19 @@ class Cube(unittest.TestCase):
         got = profit.customers(self.wh, {'from': '2026-10-16', 'to': '2026-10-16'})
         self.assertAlmostEqual({r[3]: dict(zip(got['cols'], r)) for r in got['rows']}['得物']['inc'], 18)
         self.assertNotIn('坏', dewu.rates(self.home/'dewu_rates.json'))
+
+    def test_dewu_cost_example(self):
+        # 2026-12-08 总部财务口径样例 73729382307769：结算 1.87 − 付中心 2.086（中转 0.561 + 派费 1.425 + 面单 0.1）+ 政策返利 0.965
+        D2 = DAY+dt.timedelta(days=1)
+        ps.process_day(FakePlatform({D2: [bill('test-e', D2, income='2.4', cost='1.03', zc='0', accountUserName='业务部test', mainCustomerName='得物', wayBillName='得物2',
+                       businessType='非关系网点的件', provinceName='河南', settleWeight='0.95', buyBillFeeCost='0', policyFee='-0.965', billFineFeePolicy='-0.965',
+                       transitFeePolicy='0', transitFeeCost='0.57', deliveryFeeCost='1.425')]}, flow_zc='0'), self.home, D2, self.j)
+        self.wh.con.execute("INSERT INTO ship(id,waybill,day,transit,dispatch,waybill_fee,weight,state) VALUES (991,'test-e',?,0.561,1.425,0.1,0.95,1)", [D2])
+        profit.refresh(self.wh, today=D2)
+        got = profit.customers(self.wh, {'from': '2026-10-16', 'to': '2026-10-16'})
+        d = {r[3]: dict(zip(got['cols'], r)) for r in got['rows']}['得物2']
+        self.assertAlmostEqual(d['inc'], 1.87)
+        self.assertAlmostEqual(d['base']+d['bb']+(d['zc'] or 0)+d['pol'], 2.086-0.965)   # 总部面单成本为 0：按出港 0.1 计
 
     def test_matrix_bands_and_weight_source(self):
         profit.refresh(self.wh, today=DAY)
