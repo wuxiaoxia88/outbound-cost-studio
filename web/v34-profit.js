@@ -41,7 +41,8 @@ async function pfLoadPolicy(){if(PF.policy)return;try{PF.policy=await api('polic
 // 政策进度：普惠档位、按基数奖罚、闲置费指标、到期与变化提醒，以及新增一票的边际政策。
 function pfPolicy(){const s=PF.policy;if(!s)return '';
   if(s.error)return `<section class="panel"><p class="hint">政策进度未读取：${esc(s.error)}</p></section>`;
-  const watch=(s.watch||[]).map(w=>`<li class="up">⚠ 客户 <button class="linkish" data-pfprof="${esc(w.name)}">${esc(w.name)}</button>（日均 ${int(w.daily)} 票）：${esc(w.reasons.join('；'))}</li>`);
+  const unp=(s.unpriced||[]).map(u=>`<li class="up">⚠ 未设价格：${u.name?`结算对象 <button class="linkish" data-pfprof="${esc(u.name)}">${esc(u.name)}</button> · 面单账号 ${esc(u.account||'（空）')}`:'无结算对象的件'}，${esc(u.from.slice(5))}~${esc(u.to.slice(5))} 有 ${int(u.zero).toLocaleString()} 票收入为 0（占 ${Math.round(u.zero/u.n*100)}%），已扣中转派费 ${Math.round(u.fee).toLocaleString()} 元，请核对客户价格或结算对象</li>`);
+  const watch=[...unp,...(s.watch||[]).map(w=>`<li class="up">⚠ 客户 <button class="linkish" data-pfprof="${esc(w.name)}">${esc(w.name)}</button>（日均 ${int(w.daily)} 票）：${esc(w.reasons.join('；'))}</li>`)];
   if(!s.rules)return `<section class="panel pf-policy"><div class="panel-head"><h2>政策进度</h2></div><p class="hint">尚未导入网点政策手册（在 232 上运行 scripts/policy_import.py 手册.xlsx）。</p>${watch.length?`<ul class="pf-pl">${watch.join('')}</ul>`:''}</section>`;
   const p=s.progress||{},m=s.marginal,lines=[];
   if(p.puhui){const x=p.puhui;lines.push(`<li>普惠：${esc(x.day)} ${int(x.tickets)} 票，档位 ${esc(x.tier)}，${f3(x.rate)} 元/票${x.gap?`；再多 ${int(x.gap)} 票升档（${f3(x.nextRate)}）`:''}</li>`)}

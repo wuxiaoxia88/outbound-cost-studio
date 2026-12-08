@@ -18,6 +18,8 @@ NEAR_CLIFF = 0.08
 POLICY_DEV = 0.05
 CELL_MIN, SITE_CELL_MIN, HEAVY_MIN = 30, 50, 200
 WATCH_MIN_DAILY, WATCH_MAX = 300, 5
+# 未设价格提醒（2026-12-08 用户按 P10 规格 v1 确认）：最近 3 个明细日，同一结算对象 × 面单账号收入为 0 的本网点件 ≥ 100 票且 ≥ 80%
+UNPRICED_DAYS, UNPRICED_MIN, UNPRICED_SHARE, UNPRICED_MAX = 3, 100, 0.8, 5
 BASE_SHARE = 0.1       # 对比基准：只取占这个客户票数 ≥ 10% 的件类型（2026-12-05：非关系网点件要和同类件比）
 REGION = {'华东': ['上海', '江苏', '浙江', '安徽'], '华南': ['广东', '福建', '广西', '海南'],
           '华北': ['北京', '天津', '河北', '山西', '内蒙古', '山东'], '华中': ['河南', '湖北', '湖南', '江西'],
@@ -238,3 +240,27 @@ def watchlist(wh, today=None):
         if reasons: out.append({'name': l1, 'daily': N/nd, 'net1': net1, 'impact': impact, 'reasons': reasons})
     out.sort(key=lambda x: -x['impact'])
     return out[:WATCH_MAX]
+
+
+def unpriced(wh, today=None):
+    """结算对象未设价格：直接读最近 3 个盈亏明细日文件（立方体按格子汇总，数不出收入为 0 的票）。
+    只看本网点的件（得物、直链件收入另有来源）；平台计费有延迟，零散的 0 收入不报，只报集中在一个结算对象 × 面单账号上的。
+    没有结算对象的件合成一行「无结算对象」。返回按收入为 0 的票数排序，最多 5 个。"""
+    files = profit.detail_files(wh)
+    days = sorted(d for d in files if not today or d <= str(today))[-UNPRICED_DAYS:]
+    if not days: return []
+    src = 'read_parquet([' + ','.join(profit.sql_str(files[d]) for d in days) + '], union_by_name=true)'
+    with wh.activity():
+        c = wh.cursor()
+        try:
+            rows = c.execute(f"""
+              WITH p AS (SELECT CASE WHEN coalesce(accountUserName,'') IN ('', '-') OR accountUserTypeStr='无对象' THEN '' ELSE accountUserName END AS l1,
+                                CASE WHEN coalesce(accountUserName,'') IN ('', '-') OR accountUserTypeStr='无对象' THEN '' ELSE coalesce(NULLIF(wayBillName,''), wayBillCode, '') END AS l3,
+                                coalesce(totalIncome,0)-coalesce(valueAddedFeeIncome,0) <= 0 AS zero,
+                                coalesce(transitFeeCost,0)+coalesce(deliveryFeeCost,0) AS fee
+                         FROM {src} WHERE coalesce(businessType,'')='本网点的件')
+              SELECT l1, l3, count(*) FILTER (WHERE zero), count(*), coalesce(sum(fee) FILTER (WHERE zero), 0)::DOUBLE
+              FROM p GROUP BY 1, 2 HAVING count(*) FILTER (WHERE zero) >= ? AND count(*) FILTER (WHERE zero) >= ?*count(*)
+              ORDER BY 3 DESC, l1 = '', 1, 2 LIMIT ?""", [UNPRICED_MIN, UNPRICED_SHARE, UNPRICED_MAX]).fetchall()
+        finally: c.close()
+    return [{'name': l1, 'account': l3, 'zero': z, 'n': n, 'fee': round(fee, 2), 'from': days[0], 'to': days[-1]} for l1, l3, z, n, fee in rows]

@@ -218,14 +218,27 @@ def watch(wh, today=None):
     except ValueError: return []
 
 
+def unpriced(wh, today=None):
+    from . import profile
+    try: return profile.unpriced(wh, today)
+    except ValueError: return []
+
+
+def unpriced_text(u):
+    who = f"结算对象 {u['name']} · 面单账号 {u['account'] or '（空）'}" if u['name'] else '无结算对象的件'
+    return (f"未设价格：{who}，{u['from'][5:]}~{u['to'][5:]} 有 {u['zero']:,} 票收入为 0（占 {u['zero']/u['n']:.0%}），"
+            f"已扣中转派费 {u['fee']:,.0f} 元，请核对客户价格或结算对象")
+
+
 def status(wh, today=None):
     r = rules(wh)
     from . import recon
     rc = recon.status(wh)['alerts']
-    if not r: return {'rules': None, 'watch': watch(wh, today), 'recon': rc}
+    up = unpriced(wh, today)
+    if not r: return {'rules': None, 'watch': watch(wh, today), 'recon': rc, 'unpriced': up}
     try: al = alerts(wh)
     except ValueError: al = []
-    return {'progress': progress(wh, today), 'marginal': marginal(wh, today), 'alerts': al, 'watch': watch(wh, today), 'recon': rc,
+    return {'progress': progress(wh, today), 'marginal': marginal(wh, today), 'alerts': al, 'watch': watch(wh, today), 'recon': rc, 'unpriced': up,
             'rules': {'source': r.get('source'), 'imported': r.get('imported'), 'clauses': len(r.get('clauses') or [])}}
 
 
@@ -250,6 +263,8 @@ def message(st):
         warn = True; lines.append(f"⚠ {a['day'][5:]} {a['text']}")
     for a in st.get('recon') or []:
         warn = True; lines.append(f"⚠ {a['day'][5:]} 对账：{a['text']}")
+    for u in st.get('unpriced') or []:
+        warn = True; lines.append(f"⚠ {unpriced_text(u)}")
     for w in st.get('watch') or []:
         warn = True; lines.append(f"⚠ 客户 {w['name']}（日均 {w['daily']:,.0f} 票）：{'；'.join(w['reasons'])}")
     title = f"瑞安二部政策{'提醒' if warn else '日报'} · {p.get('month', '')} 截至 {str(p.get('asOf', ''))[5:]}"
